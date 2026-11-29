@@ -256,6 +256,44 @@ GBL_RESULT EvmuRamTestSuite_xramBankChange_(GblTestSuite* pSelf, GblContext* pCt
 }
 
 
+GBL_RESULT EvmuRamTestSuite_xramLayout_(GblTestSuite* pSelf, GblContext* pCtx) {
+    GBL_CTX_BEGIN(pCtx);
+
+    EvmuRamTestSuite_* pSelf_ = EVMU_RAM_TEST_SUITE_(pSelf);
+    EvmuRam* pRam = pSelf_->pRam;
+    EvmuLcd* pLcd = pSelf_->pDevice->pLcd;
+    const struct { EvmuAddress address; unsigned writableBanks; } cases[] = {
+        { 0x18b, 0x7 }, { 0x18c, 0x0 }, { 0x18f, 0x0 }, { 0x190, 0x7 },
+        { 0x1a3, 0x7 }, { 0x1a4, 0x3 }, { 0x1b3, 0x7 }, { 0x1b4, 0x3 },
+        { 0x1fb, 0x3 }, { 0x1fc, 0x0 },
+    };
+
+    for(EvmuWord bank = 0; bank < EVMU_ADDRESS_SEGMENT_XRAM_BANKS; ++bank) {
+        GBL_CTX_VERIFY_CALL(EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_XBNK, bank));
+        for(size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+            const EvmuWord value = 0x40 + bank + 3 * i;
+            const GblBool mapped = (cases[i].writableBanks & (1u << bank)) != 0;
+            pLcd->screenChanged = GBL_FALSE;
+            GBL_CTX_VERIFY_CALL(EvmuRam_writeData(pRam, cases[i].address, value));
+            GBL_TEST_COMPARE(EvmuRam_readData(pRam, cases[i].address), mapped ? value : 0xff);
+            if(!mapped)
+                GBL_TEST_COMPARE(pLcd->screenChanged, GBL_FALSE);
+        }
+    }
+
+    // Revisit each bank after the others have received distinct values.
+    for(EvmuWord bank = 0; bank < EVMU_ADDRESS_SEGMENT_XRAM_BANKS; ++bank) {
+        GBL_CTX_VERIFY_CALL(EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_XBNK, bank));
+        for(size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+            const GblBool mapped = (cases[i].writableBanks & (1u << bank)) != 0;
+            GBL_TEST_COMPARE(EvmuRam_readData(pRam, cases[i].address), mapped ? 0x40 + bank + 3 * i : 0xff);
+        }
+    }
+    GBL_CTX_VERIFY_CALL(EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_XBNK, EVMU_XRAM_BANK_LCD_TOP));
+
+    GBL_CTX_END();
+}
+
 static GBL_RESULT EvmuRamTestSuite_rrHardwareWriteReadback_(GblTestSuite* pSelf, GblContext* pCtx) {
     GBL_CTX_BEGIN(pCtx);
 
@@ -347,6 +385,7 @@ GBL_EXPORT GblType EvmuRamTestSuite_type(void) {
         { "wramWrite",             EvmuRamTestSuite_wramWrite_             },
         { "xramBankChangeInvalid", EvmuRamTestSuite_xramBankChangeInvalid_ },
         { "xramBankChange",        EvmuRamTestSuite_xramBankChange_        },
+        { "xramLayout",            EvmuRamTestSuite_xramLayout_            },
         { "rrHardwareWriteReadback", EvmuRamTestSuite_rrHardwareWriteReadback_ },
         { NULL,                    NULL                                       },
     };
