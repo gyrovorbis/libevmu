@@ -833,10 +833,11 @@ This flag is set whenever T0H overflows and otherwise never changes. It must be 
 Enables or disables generation of interrupt requests upon T0H overflow. When set to 1, the T0H interrupt vector (0x0023) is used. When reset to 0, no request is generated.</p>
 
 <p><b>T0LOVF (bit 1): Timer 0 Low Overflow Flag</b><br>
-This flag is set whenever T0L overflows and otherwise never changes. It must be reset by the interrupt handler or application. This flag is not used when in 16-bit mode.</p>
+In 8-bit mode, T0L overflow sets this flag. In 16-bit reload timer mode with both halves running, a low-byte carry advances T0H and leaves both overflow flags unchanged. A full 16-bit wrap reloads both bytes and sets T0LOVF and T0HOVF. The interrupt handler or application clears the flags.</p>
 
 <p><b>T0LIE (bit 0): Timer 0 Low Interrupt Enable</b><br>
-Enables or disables generation of interrupt requests upon T0L overflow. When set to 1, the T0L interrupt vector (0x0013) is used. When reset to 0, no request is generated.</p>
+In 8-bit mode, enables interrupt requests at vector 0x0013 on T0L overflow.
+The 16-bit reload timer uses T0HIE and vector 0x0023.</p>
 
 \subsection t0prr [0x111] T0PRR: Timer 0 Prescaler Reload
 <p>Stores the reload value for the Timer 0 prescaler register (TPR).</p>
