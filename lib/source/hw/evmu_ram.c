@@ -176,6 +176,16 @@ EVMU_EXPORT EVMU_RESULT EvmuRam_writeData(EvmuRam* pSelf, EvmuAddress addr, Evmu
         }
         GBL_CTX_DONE();
         break;
+    case 0x168:
+    case 0x169:
+    case 0x16a:
+    case 0x16b: {
+        // Experiment 0101 observed one protected bit in each of RR0–RR3.
+        static const EvmuWord protectedBits[] = { 0x04, 0x01, 0x01, 0x08 };
+        const EvmuWord mask = protectedBits[addr - 0x168];
+        val = (val & ~mask) | (pSelf_->sfr[EVMU_SFR_OFFSET(addr)] & mask);
+        break;
+    }
     case EVMU_ADDRESS_SFR_VRMAD2:
         // Only VRMAD8(0-bit) is writable. The upper bits read back as 1s, but they do
         // not participate in the WRAM address used by VTRBF accesses.

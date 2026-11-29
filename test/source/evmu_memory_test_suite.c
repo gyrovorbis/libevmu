@@ -5,6 +5,7 @@
 #include <evmu/hw/evmu_sfr.h>
 #include <evmu/hw/evmu_address_space.h>
 #include <evmu/hw/evmu_wram.h>
+#include "../../lib/source/hw/evmu_ram_.h"
 
 #define EVMU_RAM_TEST_SUITE_(instance)  (GBL_PRIVATE(EvmuRamTestSuite, instance))
 
@@ -255,6 +256,81 @@ GBL_RESULT EvmuRamTestSuite_xramBankChange_(GblTestSuite* pSelf, GblContext* pCt
 }
 
 
+static GBL_RESULT EvmuRamTestSuite_rrHardwareWriteReadback_(GblTestSuite* pSelf, GblContext* pCtx) {
+    GBL_CTX_BEGIN(pCtx);
+
+    EvmuRamTestSuite_* pSelf_ = EVMU_RAM_TEST_SUITE_(pSelf);
+    EvmuRam* pRam = pSelf_->pRam;
+    EvmuCpu* pCpu = pSelf_->pDevice->pCpu;
+    const EvmuAddress rrAddresses[] = { 0x168, 0x169, 0x16a, 0x16b };
+    const EvmuWord rrValues[] = { 0x00, 0x00, 0x00, 0x21 };
+    enum { ramCanary = 0x22, delayIterations = 127 };
+
+    // Physical VMU experiment 0101, batch 0007. The fixture supplies the
+    // captured initial RR state independently of the firmware write path.
+    const struct {
+        EvmuAddress address;
+        EvmuWord mask;
+        EvmuWord before;
+        EvmuWord attempted;
+        EvmuWord readback;
+    } trials[] = {
+        { ramCanary, 0x01, 0x5a, 0x5b, 0x5b },
+        { 0x168,     0x04, 0x00, 0x04, 0x00 },
+        { 0x169,     0x01, 0x00, 0x01, 0x00 },
+        { 0x16a,     0x01, 0x00, 0x01, 0x00 },
+        { 0x16b,     0x08, 0x21, 0x29, 0x21 },
+    };
+
+    GBL_CTX_VERIFY_CALL(EvmuIBehavior_reset(EVMU_IBEHAVIOR(pSelf_->pDevice)));
+    GBL_CTX_VERIFY_CALL(EvmuRam_setProgramSrc(pRam, EVMU_PROGRAM_SRC_FLASH_BANK_0));
+    for(size_t rr = 0; rr < GBL_COUNT_OF(rrAddresses); ++rr)
+        EVMU_RAM_(pRam)->sfr[EVMU_SFR_OFFSET(rrAddresses[rr])] = rrValues[rr];
+
+    for(size_t i = 0; i < GBL_COUNT_OF(trials); ++i) {
+        const EvmuWord highBit = trials[i].address >> 8;
+        const EvmuWord lowByte = (EvmuWord)trials[i].address;
+        const EvmuWord program[] = {
+            EVMU_OPCODE_MOV, ramCanary, 0x5a,
+            EVMU_OPCODE_LD | highBit, lowByte,
+            EVMU_OPCODE_XORI, trials[i].mask,
+            EVMU_OPCODE_ST | highBit, lowByte,
+            EVMU_OPCODE_LD | highBit, lowByte,
+            EVMU_OPCODE_MOV | 1, (EvmuWord)EVMU_ADDRESS_SFR_C, delayIterations,
+            EVMU_OPCODE_DBNZ | 1, (EvmuWord)EVMU_ADDRESS_SFR_C, 0xfd, // branch to itself
+        };
+        for(size_t byte = 0; byte < sizeof(program); ++byte)
+            GBL_CTX_VERIFY_CALL(EvmuRam_writeProgram(pRam, byte, program[byte]));
+
+        for(size_t rr = 0; rr < GBL_COUNT_OF(rrAddresses); ++rr)
+            GBL_TEST_COMPARE(EvmuRam_readData(pRam, rrAddresses[rr]), rrValues[rr]);
+
+        EvmuCpu_setPc(pCpu, 0);
+        GBL_CTX_VERIFY_CALL(EvmuCpu_runNext(pCpu)); // Initialize RAM control.
+        GBL_CTX_VERIFY_CALL(EvmuCpu_runNext(pCpu)); // Initial load.
+        GBL_TEST_COMPARE(EvmuRam_readData(pRam, EVMU_ADDRESS_SFR_ACC), trials[i].before);
+        GBL_CTX_VERIFY_CALL(EvmuCpu_runNext(pCpu)); // Compute the attempted value.
+        GBL_TEST_COMPARE(EvmuRam_readData(pRam, EVMU_ADDRESS_SFR_ACC), trials[i].attempted);
+        GBL_CTX_VERIFY_CALL(EvmuCpu_runNext(pCpu)); // Store.
+        GBL_CTX_VERIFY_CALL(EvmuCpu_runNext(pCpu)); // Immediate load.
+        GBL_TEST_COMPARE(EvmuRam_readData(pRam, EVMU_ADDRESS_SFR_ACC), trials[i].readback);
+
+        for(size_t rr = 0; rr < GBL_COUNT_OF(rrAddresses); ++rr)
+            GBL_TEST_COMPARE(EvmuRam_readData(pRam, rrAddresses[rr]), rrValues[rr]);
+
+        GBL_CTX_VERIFY_CALL(EvmuCpu_runNext(pCpu)); // Initialize delay counter.
+        for(unsigned step = 0; step < delayIterations; ++step)
+            GBL_CTX_VERIFY_CALL(EvmuCpu_runNext(pCpu));
+        GBL_TEST_COMPARE(EvmuCpu_pc(pCpu), sizeof(program));
+        GBL_TEST_COMPARE(EvmuRam_readData(pRam, EVMU_ADDRESS_SFR_C), 0);
+
+        for(size_t rr = 0; rr < GBL_COUNT_OF(rrAddresses); ++rr)
+            GBL_TEST_COMPARE(EvmuRam_readData(pRam, rrAddresses[rr]), rrValues[rr]);
+    }
+
+    GBL_CTX_END();
+}
+
 GBL_EXPORT GblType EvmuRamTestSuite_type(void) {
     static GblType type = GBL_INVALID_TYPE;
 
@@ -271,6 +347,7 @@ GBL_EXPORT GblType EvmuRamTestSuite_type(void) {
         { "wramWrite",             EvmuRamTestSuite_wramWrite_             },
         { "xramBankChangeInvalid", EvmuRamTestSuite_xramBankChangeInvalid_ },
         { "xramBankChange",        EvmuRamTestSuite_xramBankChange_        },
+        { "rrHardwareWriteReadback", EvmuRamTestSuite_rrHardwareWriteReadback_ },
         { NULL,                    NULL                                       },
     };
 
