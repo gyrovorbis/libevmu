@@ -765,6 +765,39 @@ static GBL_RESULT testPswFlags_(GblTestSuite* pSelf, GblBool cy, GblBool ac, Gbl
 }
 
 GBL_TEST_CASE(arithmeticFlags) {
+    static const struct {
+        EvmuWord opcode;
+        EvmuWord lhs;
+        EvmuWord rhs;
+        EvmuWord expectedAcc;
+        EvmuWord expectedPsw;
+    } cases[] = {
+        { EVMU_OPCODE_ADDCI, 0x00, 0x0f, 0x10, 0x43 },
+        { EVMU_OPCODE_ADDC,  0x00, 0x0f, 0x10, 0x43 },
+        { EVMU_OPCODE_ADDCI, 0x7f, 0x00, 0x80, 0x47 },
+        { EVMU_OPCODE_ADDC,  0x7f, 0x00, 0x80, 0x47 },
+        { EVMU_OPCODE_ADDCI, 0x00, 0x7f, 0x80, 0x47 },
+        { EVMU_OPCODE_ADDCI, 0x80, 0x7f, 0x00, 0xc2 },
+        { EVMU_OPCODE_SUBCI, 0x00, 0x7f, 0x80, 0xc3 },
+        { EVMU_OPCODE_SUBCI, 0x80, 0x00, 0x7f, 0x47 },
+        { EVMU_OPCODE_SUBCI, 0x00, 0xff, 0x00, 0xc2 },
+    };
+    const EvmuAddress operandAddress = 0x22;
+
+    for(size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        GBL_TEST_CALL(EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_ACC, cases[i].lhs));
+        GBL_TEST_CALL(EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_PSW,
+                                       EVMU_SFR_PSW_CY_MASK | EVMU_SFR_PSW_RAMBK0_MASK));
+        GBL_TEST_CALL(EvmuRam_writeData(pFixture->pRam, operandAddress, cases[i].rhs));
+        GBL_TEST_CALL(EvmuCpu_execute(pFixture->pCpu, &(const EvmuDecodedInstruction) {
+            .opcode = cases[i].opcode,
+            .operands = { .direct = operandAddress, .immediate = cases[i].rhs }
+        }));
+
+        GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, EVMU_ADDRESS_SFR_ACC), cases[i].expectedAcc);
+        GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, EVMU_ADDRESS_SFR_PSW), cases[i].expectedPsw);
+    }
+
     // A direct PSW write can change the other flags and preserves ACC parity.
     GBL_TEST_CALL(EvmuCpu_execute(pFixture->pCpu, &(const EvmuDecodedInstruction) {
         .opcode = EVMU_OPCODE_MOV,

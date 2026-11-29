@@ -664,10 +664,12 @@ Address|Name                               |Description                         
 |CY|AC| |IRBK1|IRBK0|OV|RAMBK0|P|
 
 <p><b>CY (bit 7): Carry Flag</b><br>
-Set when carrying from the MSB after an addition or when a borrow to the MSB occurs after an addition. Otherwise, the flag is reset. The flag is also modified by rotation instructions that include CY.</p>
+Records a carry out of bit 7 on addition or a borrow out of bit 7 on subtraction.
+Rotation instructions that include CY also modify this flag.</p>
 
 <p><b>AC (bit 6): Auxiliary Carry Flag</b><br>
-Set when bit 3 of the accumulator propagates over to the next higher digit as a carry or to the next lower digit as a borrow. Otherwise it is reset.</p>
+Records a carry or borrow out of the low nibble. For \ref addc and \ref subc,
+the nibble calculation includes the incoming CY bit.</p>
 
 <p><b>IRBKx (bits 3-4): Indirect Address Register Bank</b><br>
 Specifies which of the 4 register banks to use as indirect address registers when using indirect addressing. See \ref indirect_addressing for more information.</p>
