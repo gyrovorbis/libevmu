@@ -149,8 +149,8 @@ EVMU_EXPORT EVMU_RESULT EvmuRam_writeData(EvmuRam* pSelf, EvmuAddress addr, Evmu
     switch(addr) {
     case EVMU_ADDRESS_SFR_ACC: {
         if(pSelf_->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_ACC)] != val) {
-            //pSelf_->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_ACC)] &= ~SFR_PSW_P_MASK|getParity(val);
-            pSelf_->sfr[0x01] = (pSelf_->sfr[0x01]&0xfe)|gblParity(val);
+            EvmuWord* pPsw = &pSelf_->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_PSW)];
+            *pPsw = (*pPsw & ~EVMU_SFR_PSW_P_MASK) | gblParity(val);
         }
         break;
     }
@@ -226,7 +226,9 @@ EVMU_EXPORT EVMU_RESULT EvmuRam_writeData(EvmuRam* pSelf, EvmuAddress addr, Evmu
         break;
     }
     case EVMU_ADDRESS_SFR_PSW: {
-        unsigned char psw = pSelf_->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_PSW)];
+        const EvmuWord psw = pSelf_->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_PSW)];
+        // Bit P follows ACC, including when an instruction updates other flags.
+        val = (val & ~EVMU_SFR_PSW_P_MASK) | (psw & EVMU_SFR_PSW_P_MASK);
         //Check if changing RAM bank
         if((psw&EVMU_SFR_PSW_RAMBK0_MASK) != (val&EVMU_SFR_PSW_RAMBK0_MASK)) {
             unsigned newIndex = (val&EVMU_SFR_PSW_RAMBK0_MASK)>>EVMU_SFR_PSW_RAMBK0_POS;
