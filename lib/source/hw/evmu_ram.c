@@ -78,6 +78,14 @@ EVMU_EXPORT EvmuWord EvmuRam_readData(const EvmuRam* pSelf, EvmuAddress addr) {
     }
 
     switch(addr) {
+    // Unmapped addresses adjacent to the Timer 0 and Timer 1 registers.
+    case 0x116:
+    case 0x117:
+    case 0x119:
+    case 0x11e:
+    case 0x11f:
+        value = 0xff;
+        GBL_CTX_DONE();
     case EVMU_ADDRESS_SFR_VTRBF: { //Reading from separate working memory
         value = EvmuWram_readByte(pDev->pWram,
                                   EvmuWram_accessAddress(pDev->pWram));

@@ -536,17 +536,17 @@ Address|Name                               |Description                         
 113|<a href="#t0lr"><b>T0LR</b></a>        |Timer 0 Low Byte Reload                 |
 114|<a href="#t0h"><b>T0H</b></a>          |Timer 0 High Byte                       |
 115|<a href="#t0hr"><b>T0HR</b></a>        |Timer 0 High Byte Reload                |
-116|<center>UNUSED</center>||
-117|^||
+116|Unused |Reads `0xFF`|
+117|Unused |Reads `0xFF`|
 <center><a href="#sfrs_timer1"><b>Timer 1</b></a></center>|||
 118|<a href="#t1cnt"><b>T1CNT</b></a>      |Timer 1 Control                         |
-119|<center>UNUSED</center>||
+119|Unused |Reads `0xFF`|
 11A|<a href="#t1lc"><b>T1LC</b></a>        |Timer 1 Low Compare Data                |
 11B|<a href="#t1l"><b>T1L/T1LR</b></a>     |Timer 1 Low Byte (Value or Reload)      |
 11C|<a href="#t1hc"><b>T1HC</b></a>        |Timer 1 High Compare Data               |
 11D|<a href="#t1h"><b>T1H/T1HR</b></a>     |Timer 1 High Byte (Value or Reload)     |
-11E|<center>UNUSED</center>||
-11F|^||
+11E|Unused |Reads `0xFF`|
+11F|Unused |Reads `0xFF`|
 <center><a href="#lcd"><b>LCD Screen</b></a></center>|||
 120|<a href="#mcr"><b>MCR</b></a>          |Mode Control                            |
 121|<center>UNUSED</center>||

@@ -294,6 +294,17 @@ GBL_RESULT EvmuRamTestSuite_xramLayout_(GblTestSuite* pSelf, GblContext* pCtx) {
     GBL_CTX_END();
 }
 
+GBL_RESULT EvmuRamTestSuite_timerRegisterGaps_(GblTestSuite* pSelf, GblContext* pCtx) {
+    GBL_CTX_BEGIN(pCtx);
+
+    EvmuRam* pRam = EVMU_RAM_TEST_SUITE_(pSelf)->pRam;
+    const EvmuAddress addresses[] = { 0x116, 0x117, 0x119, 0x11e, 0x11f };
+    for(size_t i = 0; i < sizeof(addresses) / sizeof(addresses[0]); ++i)
+        GBL_TEST_COMPARE(EvmuRam_readData(pRam, addresses[i]), 0xff);
+
+    GBL_CTX_END();
+}
+
 static GBL_RESULT EvmuRamTestSuite_rrHardwareWriteReadback_(GblTestSuite* pSelf, GblContext* pCtx) {
     GBL_CTX_BEGIN(pCtx);
 
@@ -386,6 +397,7 @@ GBL_EXPORT GblType EvmuRamTestSuite_type(void) {
         { "xramBankChangeInvalid", EvmuRamTestSuite_xramBankChangeInvalid_ },
         { "xramBankChange",        EvmuRamTestSuite_xramBankChange_        },
         { "xramLayout",            EvmuRamTestSuite_xramLayout_            },
+        { "timerRegisterGaps",     EvmuRamTestSuite_timerRegisterGaps_     },
         { "rrHardwareWriteReadback", EvmuRamTestSuite_rrHardwareWriteReadback_ },
         { NULL,                    NULL                                       },
     };
