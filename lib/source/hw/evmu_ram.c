@@ -10,6 +10,16 @@
 
 #define EVMU_RAM__OCR_READBACK_HIGH_MASK_ 0x4c
 
+static GblBool xramAddressMapped_(const EvmuRam_* pRam, EvmuAddress addr) {
+    const EvmuWord bank = pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_XBNK)];
+    if(bank != EVMU_XRAM_BANK_ICON)
+        return (addr & 0x0f) < 0x0c;
+
+    // Bank 2 has four separate RAM ranges, including the icon control bytes.
+    return addr <= 0x18b || (addr >= 0x190 && addr <= 0x19b) ||
+           (addr >= 0x1a0 && addr <= 0x1a3) || (addr >= 0x1b0 && addr <= 0x1b3);
+}
+
 EVMU_EXPORT EvmuAddress EvmuRam_indirectAddress(const EvmuRam* pSelf, size_t mode) {
     EvmuAddress value = 0;
     GBL_CTX_BEGIN(pSelf);
@@ -68,6 +78,14 @@ EVMU_EXPORT EvmuWord EvmuRam_readData(const EvmuRam* pSelf, EvmuAddress addr) {
     }
 
     switch(addr) {
+    // Unmapped addresses adjacent to the Timer 0 and Timer 1 registers.
+    case 0x116:
+    case 0x117:
+    case 0x119:
+    case 0x11e:
+    case 0x11f:
+        value = 0xff;
+        GBL_CTX_DONE();
     case EVMU_ADDRESS_SFR_VTRBF: { //Reading from separate working memory
         value = EvmuWram_readByte(pDev->pWram,
                                   EvmuWram_accessAddress(pDev->pWram));
@@ -114,10 +132,14 @@ EVMU_EXPORT EvmuWord EvmuRam_readData(const EvmuRam* pSelf, EvmuAddress addr) {
                 pSelf_->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_OCR)];
         GBL_CTX_DONE();
     default: {
-        GBL_CTX_VERIFY(addr/EVMU_RAM__INT_SEGMENT_SIZE_ < EVMU_RAM__INT_SEGMENT_COUNT_,
+        const unsigned segment = addr / EVMU_RAM__INT_SEGMENT_SIZE_;
+        GBL_CTX_VERIFY(segment < EVMU_RAM__INT_SEGMENT_COUNT_,
                        GBL_RESULT_ERROR_OUT_OF_RANGE,
                        "Out-of-range read attempted: [%x]", addr);
-        value = pSelf_->pIntMap[addr/EVMU_RAM__INT_SEGMENT_SIZE_][addr%EVMU_RAM__INT_SEGMENT_SIZE_];
+        if(segment == EVMU_RAM__INT_SEGMENT_XRAM_ && !xramAddressMapped_(pSelf_, addr))
+            value = 0xff;
+        else
+            value = pSelf_->pIntMap[segment][addr % EVMU_RAM__INT_SEGMENT_SIZE_];
     }
         GBL_CTX_END_BLOCK();
     }
@@ -149,8 +171,8 @@ EVMU_EXPORT EVMU_RESULT EvmuRam_writeData(EvmuRam* pSelf, EvmuAddress addr, Evmu
     switch(addr) {
     case EVMU_ADDRESS_SFR_ACC: {
         if(pSelf_->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_ACC)] != val) {
-            //pSelf_->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_ACC)] &= ~SFR_PSW_P_MASK|getParity(val);
-            pSelf_->sfr[0x01] = (pSelf_->sfr[0x01]&0xfe)|gblParity(val);
+            EvmuWord* pPsw = &pSelf_->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_PSW)];
+            *pPsw = (*pPsw & ~EVMU_SFR_PSW_P_MASK) | gblParity(val);
         }
         break;
     }
@@ -176,6 +198,16 @@ EVMU_EXPORT EVMU_RESULT EvmuRam_writeData(EvmuRam* pSelf, EvmuAddress addr, Evmu
         }
         GBL_CTX_DONE();
         break;
+    case 0x168:
+    case 0x169:
+    case 0x16a:
+    case 0x16b: {
+        // Experiment 0101 observed one protected bit in each of RR0–RR3.
+        static const EvmuWord protectedBits[] = { 0x04, 0x01, 0x01, 0x08 };
+        const EvmuWord mask = protectedBits[addr - 0x168];
+        val = (val & ~mask) | (pSelf_->sfr[EVMU_SFR_OFFSET(addr)] & mask);
+        break;
+    }
     case EVMU_ADDRESS_SFR_VRMAD2:
         // Only VRMAD8(0-bit) is writable. The upper bits read back as 1s, but they do
         // not participate in the WRAM address used by VTRBF accesses.
@@ -216,7 +248,9 @@ EVMU_EXPORT EVMU_RESULT EvmuRam_writeData(EvmuRam* pSelf, EvmuAddress addr, Evmu
         break;
     }
     case EVMU_ADDRESS_SFR_PSW: {
-        unsigned char psw = pSelf_->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_PSW)];
+        const EvmuWord psw = pSelf_->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_PSW)];
+        // Bit P follows ACC, including when an instruction updates other flags.
+        val = (val & ~EVMU_SFR_PSW_P_MASK) | (psw & EVMU_SFR_PSW_P_MASK);
         //Check if changing RAM bank
         if((psw&EVMU_SFR_PSW_RAMBK0_MASK) != (val&EVMU_SFR_PSW_RAMBK0_MASK)) {
             unsigned newIndex = (val&EVMU_SFR_PSW_RAMBK0_MASK)>>EVMU_SFR_PSW_RAMBK0_POS;
@@ -342,24 +376,27 @@ EVMU_EXPORT EVMU_RESULT EvmuRam_writeData(EvmuRam* pSelf, EvmuAddress addr, Evmu
      default: break;
     }
 
-    GBL_CTX_VERIFY(addr/EVMU_RAM__INT_SEGMENT_SIZE_ < EVMU_RAM__INT_SEGMENT_COUNT_,
+    const unsigned segment = addr / EVMU_RAM__INT_SEGMENT_SIZE_;
+    GBL_CTX_VERIFY(segment < EVMU_RAM__INT_SEGMENT_COUNT_,
                    GBL_RESULT_ERROR_OUT_OF_RANGE,
                    "Out-of-range write attempted: %x to %x",
                    addr, val);
 
+    EvmuWord* pByte = &pSelf_->pIntMap[segment][addr % EVMU_RAM__INT_SEGMENT_SIZE_];
+    if(segment == EVMU_RAM__INT_SEGMENT_XRAM_) {
+        if(!xramAddressMapped_(pSelf_, addr))
+            GBL_CTX_DONE();
 
-    if(addr >= EVMU_ADDRESS_SEGMENT_XRAM_BASE && addr <= EVMU_ADDRESS_SEGMENT_XRAM_END) {
         // VCCR bit 6 locks XRAM — block all writes when set
         if(pSelf_->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_VCCR)] & EVMU_SFR_VCCR_VCCR6_MASK)
             goto done;
 
-        if(pSelf_->pIntMap[addr/EVMU_RAM__INT_SEGMENT_SIZE_][addr%EVMU_RAM__INT_SEGMENT_SIZE_] != val) {
+        if(*pByte != val) {
             pDevice->pLcd->screenChanged = GBL_TRUE;
         }
     }
 
-    //do actual memory write
-    pSelf_->pIntMap[addr/EVMU_RAM__INT_SEGMENT_SIZE_][addr%EVMU_RAM__INT_SEGMENT_SIZE_] = val;
+    *pByte = val;
 done:
 
     EvmuBuzzer__memorySink_(EVMU_BUZZER_(pDevice->pBuzzer), addr, val);

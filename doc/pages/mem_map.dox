@@ -3,11 +3,11 @@
 
     \tableofcontents
 
-    XRAM a special region of memory at the end of the RAM address space which is divided into three banks. Two XRAM banks combine to serve as the framebuffer for the screen, while the third bank drives the 4 icons at the bottom of the screen.
+    XRAM occupies one CPU address window, 0x180–0x1FF, with the bank selected by XBNK. Banks 0 and 1 each have 96 bytes and form the framebuffer. Bank 2 has 32 bytes, four of which drive the display icons.
 
     \section xram_banks0_1 Banks 0-1: Framebuffer
     The first two XRAM banks represent the framebuffer. It is stored from top-to-bottom order, with each 48 pixel row being a sequence of 6 bytes. Each pixel is a single bit moving from left-to-right in the order of MSB to LSB. There are two important things to note about its layout:
-        - It's banked: so the top half of the screen uses bank 0 while the bottom half uses bank 1 of the same 0x180-0x1FB address range.
+        - The top half of the screen uses bank 0 and the bottom half uses bank 1. Both banks use the same addresses.
         - It's disjoint: data are only stored consecutively for two rows at a time, then a 4 byte skip occurs in the address range before continuing on to the next two rows.
 
     The following table shows the byte addresses corresponding to each each 1x8 pixel region of the display.
@@ -52,7 +52,7 @@
     |0x184| |    | |    | |     | |FLASH|
 
     \section XRAM Holes and Extra RAM
-    The 4-byte skips don't seem to decode RAM, writes are not effective and reads return 0xFF, this pattern persists across all of the framebuffer regions and also in the icon bank. Additionally, there are 32 bytes of icon RAM, of which 4 are used to display the icons you normally see and the remaining 28 are unused RAM that you can freely read from and write to.
+    In banks 0 and 1, each 16-byte address group contains 12 bytes of RAM and a 4-byte gap. Bank 2 contains RAM at 0x180–0x18B, 0x190–0x19B, 0x1A0–0x1A3, and 0x1B0–0x1B3. Unmapped XRAM addresses read as 0xFF and ignore writes.
 
 	The icon RAM bytes are distributed around Bank 2 in this order
     |Row/Col |0-7|8-15|16-23|24-31|32-39|40-47|
@@ -82,7 +82,7 @@
 \section data_space RAM Memory Space
 The following table shows the various segments and banks of the main RAM or the internal data address space.
 This address space is the target of regular data transfer instructions, unless otherwise specified. Spanning
-the memory space is XRAM, SFRs, and RAM. XRAM has 3 banks of 64, 64, and 16 bytes respectively. The SFR range
+the memory space is XRAM, SFRs, and RAM. XRAM has 3 banks of 96, 96, and 32 bytes respectively. The SFR range
 spans 143 bytes. Main system memory is broken into two banks of 256 bytes each. Bank 0 contains the stack and
 is reserved for use by the BIOS and OS routines exclusively. Bank 1 is where the user's generic application
 memory resides.
@@ -92,10 +92,10 @@ memory resides.
 |1E0-1EF|^                                              |^                               |^           |
 |1D0-1DF|^                                              |^                               |^           |
 |1C0-1CF|^                                              |^                               |^           |
-|1B0-1BF|^                                              |^                               |^           |
+|1B0-1BF|^                                              |^                               |\link xram_bank2 XRAM - Icon Bank \endlink|
 |1A0-1AF|^                                              |^                               |^           |
 |190-19F|^                                              |^                               |^           |
-|180-18F|^                                              |^                               |\link xram_bank2 XRAM - Icons \endlink|
+|180-18F|^                                              |^                               |^           |
 |170-17F|\link sfrs Special Function Registers \endlink |UNUSED                          |UNUSED      |
 |160-16F|^                                              |^                               |^           |
 |150-15F|^                                              |^                               |^           |
@@ -536,17 +536,17 @@ Address|Name                               |Description                         
 113|<a href="#t0lr"><b>T0LR</b></a>        |Timer 0 Low Byte Reload                 |
 114|<a href="#t0h"><b>T0H</b></a>          |Timer 0 High Byte                       |
 115|<a href="#t0hr"><b>T0HR</b></a>        |Timer 0 High Byte Reload                |
-116|<center>UNUSED</center>||
-117|^||
+116|Unused |Reads `0xFF`|
+117|Unused |Reads `0xFF`|
 <center><a href="#sfrs_timer1"><b>Timer 1</b></a></center>|||
 118|<a href="#t1cnt"><b>T1CNT</b></a>      |Timer 1 Control                         |
-119|<center>UNUSED</center>||
+119|Unused |Reads `0xFF`|
 11A|<a href="#t1lc"><b>T1LC</b></a>        |Timer 1 Low Compare Data                |
 11B|<a href="#t1l"><b>T1L/T1LR</b></a>     |Timer 1 Low Byte (Value or Reload)      |
 11C|<a href="#t1hc"><b>T1HC</b></a>        |Timer 1 High Compare Data               |
 11D|<a href="#t1h"><b>T1H/T1HR</b></a>     |Timer 1 High Byte (Value or Reload)     |
-11E|<center>UNUSED</center>||
-11F|^||
+11E|Unused |Reads `0xFF`|
+11F|Unused |Reads `0xFF`|
 <center><a href="#lcd"><b>LCD Screen</b></a></center>|||
 120|<a href="#mcr"><b>MCR</b></a>          |Mode Control                            |
 121|<center>UNUSED</center>||
@@ -664,10 +664,12 @@ Address|Name                               |Description                         
 |CY|AC| |IRBK1|IRBK0|OV|RAMBK0|P|
 
 <p><b>CY (bit 7): Carry Flag</b><br>
-Set when carrying from the MSB after an addition or when a borrow to the MSB occurs after an addition. Otherwise, the flag is reset. The flag is also modified by rotation instructions that include CY.</p>
+Records a carry out of bit 7 on addition or a borrow out of bit 7 on subtraction.
+Rotation instructions that include CY also modify this flag.</p>
 
 <p><b>AC (bit 6): Auxiliary Carry Flag</b><br>
-Set when bit 3 of the accumulator propagates over to the next higher digit as a carry or to the next lower digit as a borrow. Otherwise it is reset.</p>
+Records a carry or borrow out of the low nibble. For \ref addc and \ref subc,
+the nibble calculation includes the incoming CY bit.</p>
 
 <p><b>IRBKx (bits 3-4): Indirect Address Register Bank</b><br>
 Specifies which of the 4 register banks to use as indirect address registers when using indirect addressing. See \ref indirect_addressing for more information.</p>
@@ -679,7 +681,8 @@ Set when an overflow occurs in addition or subtraction. Also set when the result
 Specifies the current RAM bank for data access. Bank 0 ( RAMBK0 = 0 ) contains the stack and is reserved for use by the system BIOS while Bank 1 ( RAMBK0 = 1 ) is general purpose application RAM. See \ref memory_map for more information.</p>
 
 <p><b>P (bit 0): Parity Flag</b><br>
-Set when the total number of bits set within the accumulator is an odd number. Reset to 0 when the total number of bits set within the accumulator is even. Read-only.</p>
+Read-only. This bit is 1 when ACC contains an odd number of set bits and 0
+when the number is even.</p>
 
 \subsection b [0x102] B: B Register
 <p>Used in combination with ACC and the C Register for sourcing and storing data with arithmetic operations.</p>
@@ -830,10 +833,11 @@ This flag is set whenever T0H overflows and otherwise never changes. It must be 
 Enables or disables generation of interrupt requests upon T0H overflow. When set to 1, the T0H interrupt vector (0x0023) is used. When reset to 0, no request is generated.</p>
 
 <p><b>T0LOVF (bit 1): Timer 0 Low Overflow Flag</b><br>
-This flag is set whenever T0L overflows and otherwise never changes. It must be reset by the interrupt handler or application. This flag is not used when in 16-bit mode.</p>
+In 8-bit mode, T0L overflow sets this flag. In 16-bit reload timer mode with both halves running, a low-byte carry advances T0H and leaves both overflow flags unchanged. A full 16-bit wrap reloads both bytes and sets T0LOVF and T0HOVF. The interrupt handler or application clears the flags.</p>
 
 <p><b>T0LIE (bit 0): Timer 0 Low Interrupt Enable</b><br>
-Enables or disables generation of interrupt requests upon T0L overflow. When set to 1, the T0L interrupt vector (0x0013) is used. When reset to 0, no request is generated.</p>
+In 8-bit mode, enables interrupt requests at vector 0x0013 on T0L overflow.
+The 16-bit reload timer uses T0HIE and vector 0x0023.</p>
 
 \subsection t0prr [0x111] T0PRR: Timer 0 Prescaler Reload
 <p>Stores the reload value for the Timer 0 prescaler register (TPR).</p>

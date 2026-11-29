@@ -5,6 +5,7 @@
 #include <evmu/hw/evmu_sfr.h>
 #include <evmu/hw/evmu_address_space.h>
 #include <evmu/hw/evmu_wram.h>
+#include "../../lib/source/hw/evmu_ram_.h"
 
 #define EVMU_RAM_TEST_SUITE_(instance)  (GBL_PRIVATE(EvmuRamTestSuite, instance))
 
@@ -291,6 +292,130 @@ GBL_RESULT EvmuRamTestSuite_xramBankChange_(GblTestSuite* pSelf, GblContext* pCt
 }
 
 
+GBL_RESULT EvmuRamTestSuite_xramLayout_(GblTestSuite* pSelf, GblContext* pCtx) {
+    GBL_CTX_BEGIN(pCtx);
+
+    EvmuRamTestSuite_* pSelf_ = EVMU_RAM_TEST_SUITE_(pSelf);
+    EvmuRam* pRam = pSelf_->pRam;
+    EvmuLcd* pLcd = pSelf_->pDevice->pLcd;
+    const struct { EvmuAddress address; unsigned writableBanks; } cases[] = {
+        { 0x18b, 0x7 }, { 0x18c, 0x0 }, { 0x18f, 0x0 }, { 0x190, 0x7 },
+        { 0x1a3, 0x7 }, { 0x1a4, 0x3 }, { 0x1b3, 0x7 }, { 0x1b4, 0x3 },
+        { 0x1fb, 0x3 }, { 0x1fc, 0x0 },
+    };
+
+    for(EvmuWord bank = 0; bank < EVMU_ADDRESS_SEGMENT_XRAM_BANKS; ++bank) {
+        GBL_CTX_VERIFY_CALL(EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_XBNK, bank));
+        for(size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+            const EvmuWord value = 0x40 + bank + 3 * i;
+            const GblBool mapped = (cases[i].writableBanks & (1u << bank)) != 0;
+            pLcd->screenChanged = GBL_FALSE;
+            GBL_CTX_VERIFY_CALL(EvmuRam_writeData(pRam, cases[i].address, value));
+            GBL_TEST_COMPARE(EvmuRam_readData(pRam, cases[i].address), mapped ? value : 0xff);
+            if(!mapped)
+                GBL_TEST_COMPARE(pLcd->screenChanged, GBL_FALSE);
+        }
+    }
+
+    // Revisit each bank after the others have received distinct values.
+    for(EvmuWord bank = 0; bank < EVMU_ADDRESS_SEGMENT_XRAM_BANKS; ++bank) {
+        GBL_CTX_VERIFY_CALL(EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_XBNK, bank));
+        for(size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+            const GblBool mapped = (cases[i].writableBanks & (1u << bank)) != 0;
+            GBL_TEST_COMPARE(EvmuRam_readData(pRam, cases[i].address), mapped ? 0x40 + bank + 3 * i : 0xff);
+        }
+    }
+    GBL_CTX_VERIFY_CALL(EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_XBNK, EVMU_XRAM_BANK_LCD_TOP));
+
+    GBL_CTX_END();
+}
+
+GBL_RESULT EvmuRamTestSuite_timerRegisterGaps_(GblTestSuite* pSelf, GblContext* pCtx) {
+    GBL_CTX_BEGIN(pCtx);
+
+    EvmuRam* pRam = EVMU_RAM_TEST_SUITE_(pSelf)->pRam;
+    const EvmuAddress addresses[] = { 0x116, 0x117, 0x119, 0x11e, 0x11f };
+    for(size_t i = 0; i < sizeof(addresses) / sizeof(addresses[0]); ++i)
+        GBL_TEST_COMPARE(EvmuRam_readData(pRam, addresses[i]), 0xff);
+
+    GBL_CTX_END();
+}
+
+static GBL_RESULT EvmuRamTestSuite_rrHardwareWriteReadback_(GblTestSuite* pSelf, GblContext* pCtx) {
+    GBL_CTX_BEGIN(pCtx);
+
+    EvmuRamTestSuite_* pSelf_ = EVMU_RAM_TEST_SUITE_(pSelf);
+    EvmuRam* pRam = pSelf_->pRam;
+    EvmuCpu* pCpu = pSelf_->pDevice->pCpu;
+    const EvmuAddress rrAddresses[] = { 0x168, 0x169, 0x16a, 0x16b };
+    const EvmuWord rrValues[] = { 0x00, 0x00, 0x00, 0x21 };
+    enum { ramCanary = 0x22, delayIterations = 127 };
+
+    // Physical VMU experiment 0101, batch 0007. The fixture supplies the
+    // captured initial RR state independently of the firmware write path.
+    const struct {
+        EvmuAddress address;
+        EvmuWord mask;
+        EvmuWord before;
+        EvmuWord attempted;
+        EvmuWord readback;
+    } trials[] = {
+        { ramCanary, 0x01, 0x5a, 0x5b, 0x5b },
+        { 0x168,     0x04, 0x00, 0x04, 0x00 },
+        { 0x169,     0x01, 0x00, 0x01, 0x00 },
+        { 0x16a,     0x01, 0x00, 0x01, 0x00 },
+        { 0x16b,     0x08, 0x21, 0x29, 0x21 },
+    };
+
+    GBL_CTX_VERIFY_CALL(EvmuIBehavior_reset(EVMU_IBEHAVIOR(pSelf_->pDevice)));
+    GBL_CTX_VERIFY_CALL(EvmuRam_setProgramSrc(pRam, EVMU_PROGRAM_SRC_FLASH_BANK_0));
+    for(size_t rr = 0; rr < GBL_COUNT_OF(rrAddresses); ++rr)
+        EVMU_RAM_(pRam)->sfr[EVMU_SFR_OFFSET(rrAddresses[rr])] = rrValues[rr];
+
+    for(size_t i = 0; i < GBL_COUNT_OF(trials); ++i) {
+        const EvmuWord highBit = trials[i].address >> 8;
+        const EvmuWord lowByte = (EvmuWord)trials[i].address;
+        const EvmuWord program[] = {
+            EVMU_OPCODE_MOV, ramCanary, 0x5a,
+            EVMU_OPCODE_LD | highBit, lowByte,
+            EVMU_OPCODE_XORI, trials[i].mask,
+            EVMU_OPCODE_ST | highBit, lowByte,
+            EVMU_OPCODE_LD | highBit, lowByte,
+            EVMU_OPCODE_MOV | 1, (EvmuWord)EVMU_ADDRESS_SFR_C, delayIterations,
+            EVMU_OPCODE_DBNZ | 1, (EvmuWord)EVMU_ADDRESS_SFR_C, 0xfd, // branch to itself
+        };
+        for(size_t byte = 0; byte < sizeof(program); ++byte)
+            GBL_CTX_VERIFY_CALL(EvmuRam_writeProgram(pRam, byte, program[byte]));
+
+        for(size_t rr = 0; rr < GBL_COUNT_OF(rrAddresses); ++rr)
+            GBL_TEST_COMPARE(EvmuRam_readData(pRam, rrAddresses[rr]), rrValues[rr]);
+
+        EvmuCpu_setPc(pCpu, 0);
+        GBL_CTX_VERIFY_CALL(EvmuCpu_runNext(pCpu)); // Initialize RAM control.
+        GBL_CTX_VERIFY_CALL(EvmuCpu_runNext(pCpu)); // Initial load.
+        GBL_TEST_COMPARE(EvmuRam_readData(pRam, EVMU_ADDRESS_SFR_ACC), trials[i].before);
+        GBL_CTX_VERIFY_CALL(EvmuCpu_runNext(pCpu)); // Compute the attempted value.
+        GBL_TEST_COMPARE(EvmuRam_readData(pRam, EVMU_ADDRESS_SFR_ACC), trials[i].attempted);
+        GBL_CTX_VERIFY_CALL(EvmuCpu_runNext(pCpu)); // Store.
+        GBL_CTX_VERIFY_CALL(EvmuCpu_runNext(pCpu)); // Immediate load.
+        GBL_TEST_COMPARE(EvmuRam_readData(pRam, EVMU_ADDRESS_SFR_ACC), trials[i].readback);
+
+        for(size_t rr = 0; rr < GBL_COUNT_OF(rrAddresses); ++rr)
+            GBL_TEST_COMPARE(EvmuRam_readData(pRam, rrAddresses[rr]), rrValues[rr]);
+
+        GBL_CTX_VERIFY_CALL(EvmuCpu_runNext(pCpu)); // Initialize delay counter.
+        for(unsigned step = 0; step < delayIterations; ++step)
+            GBL_CTX_VERIFY_CALL(EvmuCpu_runNext(pCpu));
+        GBL_TEST_COMPARE(EvmuCpu_pc(pCpu), sizeof(program));
+        GBL_TEST_COMPARE(EvmuRam_readData(pRam, EVMU_ADDRESS_SFR_C), 0);
+
+        for(size_t rr = 0; rr < GBL_COUNT_OF(rrAddresses); ++rr)
+            GBL_TEST_COMPARE(EvmuRam_readData(pRam, rrAddresses[rr]), rrValues[rr]);
+    }
+
+    GBL_CTX_END();
+}
+
 GBL_EXPORT GblType EvmuRamTestSuite_type(void) {
     static GblType type = GBL_INVALID_TYPE;
 
@@ -308,6 +433,9 @@ GBL_EXPORT GblType EvmuRamTestSuite_type(void) {
         { "wramBankBitChange",     EvmuRamTestSuite_wramBankBitChange_     },
         { "xramBankChangeInvalid", EvmuRamTestSuite_xramBankChangeInvalid_ },
         { "xramBankChange",        EvmuRamTestSuite_xramBankChange_        },
+        { "xramLayout",            EvmuRamTestSuite_xramLayout_            },
+        { "timerRegisterGaps",     EvmuRamTestSuite_timerRegisterGaps_     },
+        { "rrHardwareWriteReadback", EvmuRamTestSuite_rrHardwareWriteReadback_ },
         { NULL,                    NULL                                       },
     };
 

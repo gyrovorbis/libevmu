@@ -175,17 +175,14 @@ static  EVMU_RESULT EvmuCpu_execute_(EvmuCpu* pSelf, const EvmuDecodedInstructio
 #define PSW(FLAG, EXPR)         WRITE(SFR(PSW), (READ(SFR(PSW)) & ~SFR_MSK(PSW, FLAG)) | ((EXPR)? SFR_MSK(PSW, FLAG) : 0))
 #define LOGIC_OP(OP, RHS)       WRITE(SFR(ACC), READ(SFR(ACC)) OP (RHS))
 #define BR(EXPR, OFFSET)        if((EXPR)) PC += OFFSET
-#define OP_ADD_CY_EXP           (a+b+c>255)
-#define OP_ADD_AC_EXP           ((a&0xf)+((b+c)&0xf)>0xf)
-#define OP_ADD_OV_EXP           (0x80&(~a^(b+c))&((b+c)^(a+(b+c))))
-#define OP_ADD_(RVALUE, CY_EN)  OP_ARITH(+, (RVALUE), CY_EN, OP_ADD_CY_EXP, OP_ADD_AC_EXP, OP_ADD_OV_EXP)
+#define OP_ADD_CY_EXP           (r > UINT8_MAX)
+#define OP_ADD_AC_EXP           ((a & 0xf) + (b & 0xf) + c > 0xf)
+#define OP_ADD_(RVALUE, CY_EN)  OP_ARITH(+, (RVALUE), CY_EN, OP_ADD_CY_EXP, OP_ADD_AC_EXP)
 #define OP_ADD(RVALUE)          OP_ADD_(RVALUE, 0)
 #define OP_ADD_CARRY(RVALUE)    OP_ADD_(RVALUE, 1)
-#define OP_SUB_CY_EXP           (a-b-c<0)
-#define OP_SUB_AC_EXP           ((a&0xf)-(b&0xf)-c<0)
-#define OP_SUB_OV_(a, b)        (((int8_t)(a^(b)) < 0 && (int8_t)(b^(a-b)) >= 0))
-#define OP_SUB_OV_EXP           (OP_SUB_OV_(a,(b+c)))
-#define OP_SUB_(RVALUE, CY_EN)  OP_ARITH(-, (RVALUE), CY_EN, OP_SUB_CY_EXP, OP_SUB_AC_EXP, OP_SUB_OV_EXP)
+#define OP_SUB_CY_EXP           (r < 0)
+#define OP_SUB_AC_EXP           ((a & 0xf) - (b & 0xf) - c < 0)
+#define OP_SUB_(RVALUE, CY_EN)  OP_ARITH(-, (RVALUE), CY_EN, OP_SUB_CY_EXP, OP_SUB_AC_EXP)
 #define OP_SUB(RVALUE)          OP_SUB_(RVALUE, 0)
 #define OP_SUB_CARRY(RVALUE)    OP_SUB_(RVALUE, 1)
 
@@ -205,21 +202,23 @@ static  EVMU_RESULT EvmuCpu_execute_(EvmuCpu* pSelf, const EvmuDecodedInstructio
         BR(v1 OPERATOR v2, OFFSET);              \
     } GBL_STMT_END
 
-#define OP_ARITH(OP, RVALUE, CY_EN, CY_EXP, AC_EXP, OV_EXP) \
+#define OP_ARITH(OP, RVALUE, CY_EN, CY_EXP, AC_EXP)        \
     GBL_STMT_START {                                        \
         const EvmuWord a = READ(SFR(ACC));                  \
         const EvmuWord b = (RVALUE);                        \
         const EvmuWord c = CY_EN?                           \
             ((READ(SFR(PSW)) & SFR_MSK(PSW, CY))            \
                 >> SFR_POS(PSW, CY)) : 0;                   \
-        const EvmuWord r = a OP b OP c;                     \
+        const int r = a OP b OP c;                          \
+        const int signedResult = (int8_t)a OP (int8_t)b OP c; \
         EvmuWord p  = READ(SFR(PSW)) & ~(SFR_MSK(PSW, CY) | \
                                          SFR_MSK(PSW, AC) | \
                                          SFR_MSK(PSW, OV)); \
         p           |= (CY_EXP)? SFR_MSK(PSW, CY) : 0;      \
         p           |= (AC_EXP)? SFR_MSK(PSW, AC) : 0;      \
-        p           |= (OV_EXP)? SFR_MSK(PSW, OV) : 0;      \
-        WRITE(SFR(ACC), r);                                 \
+        if(signedResult < INT8_MIN || signedResult > INT8_MAX) \
+            p       |= SFR_MSK(PSW, OV);                    \
+        WRITE(SFR(ACC), (EvmuWord)r);                        \
         WRITE(SFR(PSW), p);                                 \
     } GBL_STMT_END
 

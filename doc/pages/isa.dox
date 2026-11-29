@@ -49,7 +49,7 @@
     |^               |Timer/Counter T0L      |^                |T0L overflow            |T0CNT1      |T0CNT0      |^                  |
     |4               |External Interrupt INT3|001B             |P73/INT3 event detection|I23CR5      |I23CR4      |High/Low           |
     |^               |Base Timer             |^                |Base Timer overflow     |BTCR1, BTCR3|BTCR0, BTCR2|^                  |
-    |5               |Timer/Counter T0H      |0023             |T0H overflow            |T0CNT1      |T0CNT0      |High/Low           |
+    |5               |Timer/Counter T0H      |0023             |T0H overflow            |T0CNT3      |T0CNT2      |High/Low           |
     |6               |Timer T1               |002B             |T1L overflow            |T1CNT1      |T1CNT0      |High/Low           |
     |^               |^                      |^                |T1H overflow            |T1CNT3      |T1CNT2      |^                  |
     |7               |Serial I/O 0           |0033             |SIO0 end detect         |SCON01      |SCON00      |High/Low           |
@@ -127,7 +127,10 @@ Mnemonic                    |Encoding                                    |Cycles
 <a id="add_ind">ADD \@Ri</a>|100001[i1][i0]                              |1
 
 \subsection addc ADDC
-Add the operand plus the carry bit (CY) to the ACC Register. CY, AC, and OV are all affected depending on the result.
+Add the operand and incoming CY bit to ACC. CY reports the carry out of the byte,
+and AC reports the carry out of the low nibble. Both include the incoming carry.
+OV is set if the sum of the signed operands and incoming carry falls outside
+the signed 8-bit range.
 Mnemonic                      |Encoding                                    |Cycles
 ------------------------------|--------------------------------------------|------
 <a id="addc_imm">ADDC \#i8</a>|10010001  [i7][i6][i5][i4][i3][i2][i1][i0]  |1
@@ -143,7 +146,10 @@ Mnemonic                    |Encoding                                    |Cycles
 <a id="sub_ind">SUB \@Ri</a>|101001[i1][i0]                              |1
 
 \subsection subc SUBC
-Subtract the operand and carry flag (CY) from the ACC Register. CY, AC, and OV are all affected depending on the result.
+Subtract the operand and incoming CY bit from ACC, using CY as the incoming
+borrow. CY reports a borrow out of the byte, and AC reports a borrow out of the
+low nibble. OV is set if the signed difference, including the incoming borrow,
+falls outside the signed 8-bit range.
 Mnemonic                      |Encoding                                    |Cycles
 ------------------------------|--------------------------------------------|------
 <a id="subc_imm">SUBC \#i8</a>|10110001  [i7][i6][i5][i4][i3][i2][i1][i0]  |1
