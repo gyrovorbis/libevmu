@@ -1412,7 +1412,10 @@ reset. The MPLSW/MPLSTA names are probably swapped.
 <p><b>INCE (bit 4): VTRBF Address Counter Automatic Increment</b><br>
 This bit controls whether the VRMAD address (formed by VRMAD1 and VRMAD2) is auto-incremented when accessing VTRBF.</p>
 
-<p>When set to 1, VRMAD is automatically incremented by 1 after each VTRBF access. When reset to 0, there is no change to the address upon accessing VTRBF.
+<p>When set to 1, both reads and writes use the current address, then increment the full 9-bit
+VRMAD cursor. For example, successive accesses starting at `0x0FF` use `0x0FF` and `0x100`
+and leave the cursor at `0x101`. An access at `0x1FF` advances the cursor to `0x000`.
+With INCE clear, reads and writes leave the cursor unchanged.</p>
 
 <p><b>SIOSEL (bit 1): Port 1 Use Select Control</b><br>
 Configures the P1 port (P10 to P15).</p>
@@ -1431,14 +1434,16 @@ Arbitrates accesses to VTRBF by either the CPU or the Maple Interface.</p>
 Data integrity will not be assured if an application writes to WRAM while a Maple transfer is in progress.
 
 \subsection vrmad1 [0x164] VRMAD1: Work RAM Access Address 1
-<p>Forms the lower 8 bits of the 9-bit VRMAD address that is used to access WRAM whenever the VTRBF register is used. When VSEL4 is set to 1, VRMAD is auto-incremented each time VTRBF is accessed.
+<p>Supplies the low eight bits of the 9-bit WRAM address used by VTRBF.</p>
 
 |7     |6     |5     |4     |3     |2     |1     |0     |
 |------|------|------|------|------|------|------|------|
 |VRMAD7|VRMAD6|VRMAD5|VRMAD4|VRMAD3|VRMAD2|VRMAD1|VRMAD0|
 
 \subsection vrmad2 [0x165] VRMAD2: Work RAM Access Address 2
-<p>Provides the 9th bit of the VRMAD address that is used to access WRAM whenever the VTRBF register is used. When VSEL4 is set to 1, VRMAD is auto-incremented each time VTRBF is accessed.
+<p>Bit 0 supplies address bit 8 and selects one of the two 256-byte WRAM banks.
+Calculate the effective address as `((VRMAD2 & 1) << 8) | VRMAD1`.
+Bits 7–1 are outside the address.</p>
 
 |7|6|5|4|3|2|1|0     |
 |-|-|-|-|-|-|-|------|
@@ -1447,7 +1452,10 @@ Data integrity will not be assured if an application writes to WRAM while a Mapl
 \subsection vtrbf [0x166] VTRBF: Send/Receive Buffer
 <p>Used as the data buffer for reading and writing to WRAM at the address specified by VRMAD.</p>
 
-<p>When this register is written to, the data are written to WRAM at the address specified by VRMAD. When this register is read from, the data are read from WRAM at the address specified by VRMAD. When bit 4 of VSEL (VSEL4) is set to 1, VRMAD is automatically incremented each time this register is accessed.
+<p>A CPU read or write transfers one byte at the current WRAM address.
+The \ref vsel "VSEL.INCE" bit controls what happens to the cursor after the access.</p>
+
+See also Sega's [VMU Hardware Manual, VMD-140–141](https://dreamcast.wiki/wiki/images/a/ab/VMU.pdf#page=308).
 
 \subsection vlreg [0x167] VLREG: Maple Word Length Registration
 <p>Undocumented register controlling the length of words for Maple transactions when the VMU is docked in the controller and the BIOS is running the Maple stack.</p>

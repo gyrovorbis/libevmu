@@ -222,6 +222,42 @@ GBL_RESULT EvmuRamTestSuite_wramWrite_(GblTestSuite* pSelf, GblContext* pCtx) {
     GBL_CTX_END();
 }
 
+GBL_RESULT EvmuRamTestSuite_wramBankBitChange_(GblTestSuite* pSelf, GblContext* pCtx) {
+    GBL_CTX_BEGIN(pCtx);
+
+    EvmuRamTestSuite_* pSelf_ = EVMU_RAM_TEST_SUITE_(pSelf);
+    EvmuRam* pRam = pSelf_->pRam;
+    EvmuWram* pWram = pSelf_->pWram;
+    const EvmuWord vsel = EvmuRam_readData(pRam, EVMU_ADDRESS_SFR_VSEL);
+    GBL_CTX_VERIFY_CALL(EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_VSEL,
+                                         vsel | EVMU_SFR_VSEL_INCE_MASK));
+
+    for(unsigned bank = 0; bank < EVMU_WRAM_BANK_COUNT; ++bank) {
+        const EvmuAddress last = bank * EVMU_WRAM_BANK_SIZE + 0xff;
+        const EvmuAddress next = (last + 1) % EVMU_WRAM_SIZE;
+        GBL_CTX_VERIFY_CALL(EvmuWram_writeByte(pWram, last, 0xa5));
+        GBL_CTX_VERIFY_CALL(EvmuWram_writeByte(pWram, next, 0x00));
+        GBL_CTX_VERIFY_CALL(EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_VRMAD1, 0xff));
+        GBL_CTX_VERIFY_CALL(EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_VRMAD2, bank ^ 1));
+
+        // A bit instruction reads back the reserved bits before writing VRMAD2.
+        GBL_CTX_VERIFY_CALL(EvmuCpu_execute(pSelf_->pDevice->pCpu,
+                                          &(const EvmuDecodedInstruction) {
+                                              .opcode = bank ? EVMU_OPCODE_SET1 : EVMU_OPCODE_CLR1,
+                                              .operands = { .bit = 0, .direct = EVMU_ADDRESS_SFR_VRMAD2 }
+                                          }));
+        GBL_TEST_COMPARE(EvmuRam_readData(pRam, EVMU_ADDRESS_SFR_VTRBF), 0xa5);
+        GBL_TEST_COMPARE(EvmuRam_readData(pRam, EVMU_ADDRESS_SFR_VRMAD1), 0x00);
+        GBL_TEST_COMPARE(EvmuRam_readData(pRam, EVMU_ADDRESS_SFR_VRMAD2) & 1, bank ^ 1);
+        GBL_CTX_VERIFY_CALL(EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_VTRBF, 0x5a));
+        GBL_TEST_COMPARE(EvmuWram_readByte(pWram, next), 0x5a);
+        GBL_TEST_COMPARE(EvmuRam_readData(pRam, EVMU_ADDRESS_SFR_VRMAD1), 0x01);
+    }
+
+    GBL_CTX_VERIFY_CALL(EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_VSEL, vsel));
+    GBL_CTX_END();
+}
+
 GBL_RESULT EvmuRamTestSuite_xramBankChangeInvalid_(GblTestSuite* pSelf, GblContext* pCtx) {
     GBL_CTX_BEGIN(pCtx);
 
@@ -269,6 +305,7 @@ GBL_EXPORT GblType EvmuRamTestSuite_type(void) {
         { "wramRead",              EvmuRamTestSuite_wramRead_              },
         { "wramWriteInvalid",      EvmuRamTestSuite_writeIntInvalid_       },
         { "wramWrite",             EvmuRamTestSuite_wramWrite_             },
+        { "wramBankBitChange",     EvmuRamTestSuite_wramBankBitChange_     },
         { "xramBankChangeInvalid", EvmuRamTestSuite_xramBankChangeInvalid_ },
         { "xramBankChange",        EvmuRamTestSuite_xramBankChange_        },
         { NULL,                    NULL                                       },
