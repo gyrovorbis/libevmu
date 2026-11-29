@@ -49,7 +49,7 @@
     |^               |Timer/Counter T0L      |^                |T0L overflow            |T0CNT1      |T0CNT0      |^                  |
     |4               |External Interrupt INT3|001B             |P73/INT3 event detection|I23CR5      |I23CR4      |High/Low           |
     |^               |Base Timer             |^                |Base Timer overflow     |BTCR1, BTCR3|BTCR0, BTCR2|^                  |
-    |5               |Timer/Counter T0H      |0023             |T0H overflow            |T0CNT1      |T0CNT0      |High/Low           |
+    |5               |Timer/Counter T0H      |0023             |T0H overflow            |T0CNT3      |T0CNT2      |High/Low           |
     |6               |Timer T1               |002B             |T1L overflow            |T1CNT1      |T1CNT0      |High/Low           |
     |^               |^                      |^                |T1H overflow            |T1CNT3      |T1CNT2      |^                  |
     |7               |Serial I/O 0           |0033             |SIO0 end detect         |SCON01      |SCON00      |High/Low           |
