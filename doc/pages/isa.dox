@@ -282,10 +282,14 @@ Mnemonic|Encoding                                    |Cycles
 PUSH d9 |0110000[d8] [d7][d6][d5][d4][d3][d2][d1][d0]|2
 
 \subsection pop POP
-Pops the operand from the stack by reading its value from the position pointed to by the SP register, then decrementing it by 1. No PSW flags are modified.
+Copies the byte at SP to the destination and decrements SP by one. No PSW flags are modified.
 Mnemonic|Encoding                                    |Cycles
 --------|--------------------------------------------|------
 POP d9  |0111000[d8] [d7][d6][d5][d4][d3][d2][d1][d0]|2
+
+Two POP instructions can save a call's return address as individual bytes.
+The first POP gets the high byte and the second gets the low byte. Push the
+low byte first and then the high byte to restore the address before \ref ret.
 
 \subsection xch XCH
 Exchanges the values of the operand and the ACC register. No PSW flags are modified.
