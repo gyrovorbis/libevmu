@@ -56,6 +56,34 @@
     |8               |Serial I/O 1           |003B             |SIO1 end detect         |SCON11      |SCON10      |High/Low           |
     |9               |Maple Interrupt        |0043             |VMU tx/rx end detect    |RFB         |RFBENA      |High/Low           |
     |10              |Port 3 (P32INT=1)      |004B             |Port 3 "L" level detect |P31INT      |P30INT      |High/Low           |
+
+\section interrupt_entry_timing Interrupt acceptance and entry timing
+
+An interrupt request can be selected before the current instruction finishes.
+The CPU saves the PC for the next instruction after completing the current one.
+\ref reti "RETI" blocks acceptance while it executes. Sega also documents
+acceptance restrictions on certain register writes and flash writes
+([VMU Hardware Manual, VMD-145](https://dmitry.gr/images/VMU.pdf#page=313)).
+
+A probe on four standalone VMUs tested this with Timer 0 in internal 16-bit
+mode. The timer started at `FFC0`, with prescaler reload `FF` and only the high
+overflow interrupt enabled. Each run swept the number of one-cycle NOPs before
+the tested instruction.
+
+- At one delay only clearing the high overflow flag suppressed the IRQ.
+  Clearing a RAM bit or the low overflow flag in the same control register
+  still allowed delivery. One NOP later, the IRQ entered after the high flag
+  clear and the handler read `T0CNT = E6`, with the high flag already clear.
+- Inside a low-priority Timer 1 handler, a high-priority T0H request nested
+  after a two-cycle branch at two consecutive delays. Replacing the branch
+  with a two-cycle `RETI` moved delivery to the foreground at those same
+  delays. At the next delay both forms could be preempted before they ran.
+- The first instruction at vector `0023` read live `T0L`. For the two
+  consecutive delays above it read `04` and `05` when nested, and `06` and
+  `07` after `RETI`. These samples include time up to the vector's register
+  read. They leave the exact internal acceptance cycle open.
+
+
 */
 
 /*! \page specs Technical Specifications

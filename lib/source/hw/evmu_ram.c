@@ -2,6 +2,8 @@
 #include <evmu/hw/evmu_sfr.h>
 #include "evmu_ram_.h"
 #include "evmu_device_.h"
+#include "evmu_cpu_.h"
+#include "evmu_pic_.h"
 #include "evmu_buzzer_.h"
 #include "evmu_timers_.h"
 #include "evmu_gamepad_.h"
@@ -278,8 +280,10 @@ EVMU_EXPORT EVMU_RESULT EvmuRam_writeData(EvmuRam* pSelf, EvmuAddress addr, Evmu
         const EvmuWord nextRun =
             val & (EVMU_SFR_T0CNT_P0LRUN_MASK | EVMU_SFR_T0CNT_P0HRUN_MASK);
 
+        // Timed execution already advanced the cycles before this write.
+        // Standalone timer updates retain their existing start delay.
         if(!prevRun && nextRun)
-            pDev_->pTimers->timer0.startDelayCycles = 1;
+            pDev_->pTimers->timer0.startDelayCycles = EVMU_CPU_(pDevice->pCpu)->timedStep ? 0 : 1;
         else if(!nextRun)
             pDev_->pTimers->timer0.startDelayCycles = 0;
 
@@ -314,7 +318,7 @@ EVMU_EXPORT EVMU_RESULT EvmuRam_writeData(EvmuRam* pSelf, EvmuAddress addr, Evmu
             val & (EVMU_SFR_T1CNT_T1LRUN_MASK | EVMU_SFR_T1CNT_T1HRUN_MASK);
 
         if(!prevRun && nextRun)
-            pDev_->pTimers->timer1.startDelayCycles = 1;
+            pDev_->pTimers->timer1.startDelayCycles = EVMU_CPU_(pDevice->pCpu)->timedStep ? 0 : 1;
         else if(!nextRun)
             pDev_->pTimers->timer1.startDelayCycles = 0;
 
@@ -344,7 +348,7 @@ EVMU_EXPORT EVMU_RESULT EvmuRam_writeData(EvmuRam* pSelf, EvmuAddress addr, Evmu
 
         if(!wasRunning && isRunning)
             pDev_->pTimers->baseTimer.startDelayCycles =
-                (unsigned)EvmuCpu_cycles(pDevice->pCpu);
+                EVMU_CPU_(pDevice->pCpu)->timedStep ? 0 : (unsigned)EvmuCpu_cycles(pDevice->pCpu);
         else if(!isRunning)
             pDev_->pTimers->baseTimer.startDelayCycles = 0;
 
@@ -374,6 +378,12 @@ EVMU_EXPORT EVMU_RESULT EvmuRam_writeData(EvmuRam* pSelf, EvmuAddress addr, Evmu
         }
         break;
     }
+    case EVMU_ADDRESS_SFR_IE:
+    case EVMU_ADDRESS_SFR_IP:
+        // These writes inhibit acceptance for the instruction that writes them.
+        if(EVMU_CPU_(pDevice->pCpu)->timedStep)
+            pDev_->pPic->processThisInstr = GBL_FALSE;
+        break;
     case EVMU_ADDRESS_SFR_PCON:
         if(((pSelf_->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_PCON)] ^ val) &
             EVMU_SFR_PCON_HOLD_MASK) != 0)

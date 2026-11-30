@@ -29,6 +29,13 @@ GBL_DECLARE_STRUCT(EvmuPic_) {
     uint8_t           prevIntPriority;
 };
 
+typedef struct EvmuIrqSelection {
+    EVMU_IRQ irq;
+    EVMU_IRQ_PRIORITY priority;
+} EvmuIrqSelection;
+
+EvmuIrqSelection EvmuPic__selectIrq(EvmuPic* pSelf);
+GblBool EvmuPic__serviceIrq(EvmuPic* pSelf, EvmuIrqSelection selection);
 GblBool EvmuPic__retiInstruction(EvmuPic_* pSelf_) GBL_NOEXCEPT;
 
 GBL_DECLS_END

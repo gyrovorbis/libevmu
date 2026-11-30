@@ -148,62 +148,68 @@ static EvmuIrqMask EvmuPic__pendingIrqs_(const EvmuPic_* pSelf_) {
     return pending;
 }
 
-static int EvmuPic__checkInterrupt_(EvmuPic_* pSelf_, EVMU_IRQ_PRIORITY p, EvmuIrqMask pending) {
-    EvmuRam_* pRam_ = pSelf_->pRam;
-    EvmuRam*  pRam  = EVMU_RAM_PUBLIC_(pRam_);
-    EvmuDevice*  pDevice  = EvmuPeripheral_device(EVMU_PERIPHERAL(EVMU_PIC_PUBLIC_(pSelf_)));
-
-    uint16_t priorityMask = EvmuPic_irqsEnabledByPriority(EVMU_PIC_PUBLIC_(pSelf_), (EVMU_IRQ_PRIORITY)p);
-
-    for(uint16_t i = 0; i < EVMU_IRQ_COUNT; ++i) {
-        uint16_t interrupt = (1 << i);
-        // Check if request should be accepted
-        if(priorityMask & interrupt & pending) {
-            pSelf_->intReq &= ~interrupt; // Consume explicitly raised requests.
-            pSelf_->intStack[p] = interrupt;
-            EvmuRam_pushStack(pRam,  EvmuCpu_pc(pDevice->pCpu) & 0xff);
-            EvmuRam_pushStack(pRam, (EvmuCpu_pc(pDevice->pCpu) & 0xff00) >> 8);   //push return address
-            EvmuRam_writeData(pRam,
-                                EVMU_ADDRESS_SFR_PCON,
-                                EvmuRam_readData(pRam,
-                                                   EVMU_ADDRESS_SFR_PCON) & ~EVMU_SFR_PCON_HALT_MASK);
-            EvmuCpu_setPc(pDevice->pCpu, EvmuPic_isrAddress((EVMU_IRQ)i));   //jump to ISR address
-            return 1;
-        }
-
+static EVMU_IRQ EvmuPic__selectAtPriority_(EvmuPic* pSelf,
+                                          EVMU_IRQ_PRIORITY priority,
+                                          EvmuIrqMask pending) {
+    const EvmuIrqMask eligible = EvmuPic_irqsEnabledByPriority(pSelf, priority) & pending;
+    for(unsigned i = 0; i < EVMU_IRQ_COUNT; ++i) {
+        if(eligible & (1u << i))
+            return (EVMU_IRQ)i;
     }
-    return 0;
+    return EVMU_IRQ_COUNT;
 }
 
+EvmuIrqSelection EvmuPic__selectIrq(EvmuPic* pSelf) {
+    EvmuPic_* pSelf_ = EVMU_PIC_(pSelf);
+    const EvmuIrqMask pending = EvmuPic__pendingIrqs_(pSelf_);
+    const EvmuIrqSelection none = { EVMU_IRQ_COUNT, EVMU_IRQ_PRIORITY_NONE };
+    if(!pending)
+        return none;
 
-EVMU_EXPORT GblBool EvmuPic_update(EvmuPic* pSelf) {
-    EvmuPic_*    pSelf_  = EVMU_PIC_(pSelf);
-    EvmuRam_* pRam = pSelf_->pRam;
+    if(!EvmuPic_irqsActive(pSelf)) {
+        for(int p = pSelf_->prevIntPriority - 1; p >= EVMU_IRQ_PRIORITY_LOW; --p) {
+            const EVMU_IRQ irq = EvmuPic__selectAtPriority_(pSelf, (EVMU_IRQ_PRIORITY)p, pending);
+            if(irq != EVMU_IRQ_COUNT) return (EvmuIrqSelection){ irq, (EVMU_IRQ_PRIORITY)p };
+        }
+        for(int p = EVMU_IRQ_PRIORITY_HIGH; p >= pSelf_->prevIntPriority; --p) {
+            const EVMU_IRQ irq = EvmuPic__selectAtPriority_(pSelf, (EVMU_IRQ_PRIORITY)p, pending);
+            if(irq != EVMU_IRQ_COUNT) return (EvmuIrqSelection){ irq, (EVMU_IRQ_PRIORITY)p };
+        }
+    } else {
+        for(int p = EVMU_IRQ_PRIORITY_HIGHEST; p >= EVMU_IRQ_PRIORITY_LOW; --p) {
+            if(pSelf_->intStack[p]) break;
+            const EVMU_IRQ irq = EvmuPic__selectAtPriority_(pSelf, (EVMU_IRQ_PRIORITY)p, pending);
+            if(irq != EVMU_IRQ_COUNT) return (EvmuIrqSelection){ irq, (EVMU_IRQ_PRIORITY)p };
+        }
+    }
+    return none;
+}
 
+GblBool EvmuPic__serviceIrq(EvmuPic* pSelf, EvmuIrqSelection selection) {
+    EvmuPic_* pSelf_ = EVMU_PIC_(pSelf);
     if(!pSelf_->processThisInstr) {
         pSelf_->processThisInstr = GBL_TRUE;
         return GBL_FALSE;
     }
+    if(selection.irq == EVMU_IRQ_COUNT)
+        return GBL_FALSE;
 
-    const EvmuIrqMask pending = EvmuPic__pendingIrqs_(pSelf_);
-    if(!EvmuPic_irqsActive(pSelf)) {
-        for(int p = pSelf_->prevIntPriority - 1; p >= EVMU_IRQ_PRIORITY_LOW; --p) {
-            if(EvmuPic__checkInterrupt_(pSelf_, (EVMU_IRQ_PRIORITY)p, pending)) return GBL_TRUE;
-        }
+    EvmuRam* pRam = EVMU_RAM_PUBLIC_(pSelf_->pRam);
+    EvmuDevice* pDevice = EvmuPeripheral_device(EVMU_PERIPHERAL(pSelf));
+    const EvmuIrqMask mask = 1u << selection.irq;
+    const EvmuAddress pc = EvmuCpu_pc(pDevice->pCpu);
+    pSelf_->intReq &= ~mask;
+    pSelf_->intStack[selection.priority] = mask;
+    EvmuRam_pushStack(pRam, pc & 0xff);
+    EvmuRam_pushStack(pRam, pc >> 8);
+    EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_PCON,
+                      EvmuRam_readData(pRam, EVMU_ADDRESS_SFR_PCON) & ~EVMU_SFR_PCON_HALT_MASK);
+    EvmuCpu_setPc(pDevice->pCpu, EvmuPic_isrAddress(selection.irq));
+    return GBL_TRUE;
+}
 
-        for(int p = EVMU_IRQ_PRIORITY_HIGH; p >= pSelf_->prevIntPriority; --p) {
-            if(EvmuPic__checkInterrupt_(pSelf_, (EVMU_IRQ_PRIORITY)p, pending)) return GBL_TRUE;
-        }
-    } else {
-        for(int p = EVMU_IRQ_PRIORITY_HIGHEST; p >= EVMU_IRQ_PRIORITY_LOW; --p) {
-            if(pSelf_->intStack[p]) {
-                break;
-            }
-            if(EvmuPic__checkInterrupt_(pSelf_, (EVMU_IRQ_PRIORITY)p, pending)) return GBL_TRUE;
-
-        }
-    }
-    return GBL_FALSE;
+EVMU_EXPORT GblBool EvmuPic_update(EvmuPic* pSelf) {
+    return EvmuPic__serviceIrq(pSelf, EvmuPic__selectIrq(pSelf));
 }
 
 static GBL_RESULT EvmuPic_IBehavior_update_(EvmuIBehavior* pIBehavior, EvmuTicks ticks) {
