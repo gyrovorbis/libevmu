@@ -160,6 +160,11 @@ EVMU_EXPORT EvmuWord EvmuRam_viewData(const EvmuRam* pSelf, EvmuAddress address)
     return value;
 }
 
+static GblBool timer1HighRunning_(EvmuWord control) {
+    const EvmuWord longRun = EVMU_SFR_T1CNT_T1LONG_MASK | EVMU_SFR_T1CNT_T1LRUN_MASK;
+    return (control & EVMU_SFR_T1CNT_T1HRUN_MASK) || (control & longRun) == longRun;
+}
+
 EVMU_EXPORT EVMU_RESULT EvmuRam_writeData(EvmuRam* pSelf, EvmuAddress addr, EvmuWord val) {
     GBL_CTX_BEGIN(pSelf);
 
@@ -315,7 +320,7 @@ EVMU_EXPORT EVMU_RESULT EvmuRam_writeData(EvmuRam* pSelf, EvmuAddress addr, Evmu
 
         if(!(val&EVMU_SFR_T1CNT_T1LRUN_MASK))
             pDev_->pTimers->timer1.base.tl = pSelf_->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T1LR)];
-        if(!(val&EVMU_SFR_T1CNT_T1HRUN_MASK))
+        if(!timer1HighRunning_(val))
             pDev_->pTimers->timer1.base.th = pSelf_->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T1HR)];
         break;
     }
@@ -325,7 +330,7 @@ EVMU_EXPORT EVMU_RESULT EvmuRam_writeData(EvmuRam* pSelf, EvmuAddress addr, Evmu
             pDev_->pTimers->timer1.base.tl = val;
         break;
     case EVMU_ADDRESS_SFR_T1HR:
-        if(!(pSelf_->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T1CNT)]&EVMU_SFR_T1CNT_T1HRUN_MASK))
+        if(!timer1HighRunning_(pSelf_->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T1CNT)]))
             pDev_->pTimers->timer1.base.th = val;
         break;
     case EVMU_ADDRESS_SFR_BTCR:
