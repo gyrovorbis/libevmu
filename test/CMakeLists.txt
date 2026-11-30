@@ -19,6 +19,8 @@ add_executable(ElysianVmuTests
     include/evmu_cpu_test_suite.h
     source/evmu_memory_test_suite.c
     include/evmu_memory_test_suite.h
+    source/evmu_pic_test_suite.c
+    include/evmu_pic_test_suite.h
     source/evmu_isa_test_suite.c
     include/evmu_isa_test_suite.h)
 

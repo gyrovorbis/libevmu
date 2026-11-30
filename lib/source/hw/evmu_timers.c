@@ -270,9 +270,6 @@ static void EvmuTimers_updateTimer0_(EvmuTimers* pSelf) {
                 {
                     //set overflow flags for both T0L and T0H
                     pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T0CNT)] |= EVMU_SFR_T0CNT_P0HOVF_MASK|EVMU_SFR_T0CNT_T0LOVF_MASK;
-                    //if T0H interrupts are enabled
-                    if(pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T0CNT)]&EVMU_SFR_T0CNT_T0HIE_MASK)
-                        EvmuPic_raiseIrq(pDevice->pPic, EVMU_IRQ_T0H);
                 }
             } else {
                 //Update T0L as 8-bit
@@ -294,8 +291,6 @@ static void EvmuTimers_updateTimer0_(EvmuTimers* pSelf) {
                                               pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T0HR)]))
                     {
                         pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T0CNT)] |= EVMU_SFR_T0CNT_P0HOVF_MASK;
-                        if(pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T0CNT)]&EVMU_SFR_T0CNT_T0HIE_MASK)
-                            EvmuPic_raiseIrq(pDevice->pPic, EVMU_IRQ_T0H);
                     }
                 }
             }
@@ -330,8 +325,6 @@ static void EvmuTimers_updateTimer1_(EvmuTimers* pSelf) {
                                               &lowOverflowCount))
             {
                 pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T1CNT)] |= EVMU_SFR_T1CNT_T1HOVF_MASK;
-                if(pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T1CNT)] & EVMU_SFR_T1CNT_T1HIE_MASK)
-                    EvmuPic_raiseIrq(pDevice->pPic, EVMU_IRQ_T1);
             }
 
             if(lowOverflowCount)
@@ -348,8 +341,6 @@ static void EvmuTimers_updateTimer1_(EvmuTimers* pSelf) {
                     if(!(pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T1CNT)] & EVMU_SFR_T1CNT_T1LONG_MASK))
                         EvmuBuzzer__timer1Mode1Reload_(pSelf_->pBuzzer);
 
-                    if(pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T1CNT)] & EVMU_SFR_T1CNT_T1LIE_MASK)
-                        EvmuPic_raiseIrq(pDevice->pPic, EVMU_IRQ_T1);
                 }
             }
             //If T1H is running as 8-bit timer
@@ -359,8 +350,6 @@ static void EvmuTimers_updateTimer1_(EvmuTimers* pSelf) {
                                           pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T1HR)]))
                 {
                     pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T1CNT)] |= EVMU_SFR_T1CNT_T1HOVF_MASK;
-                    if(pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T1CNT)] & EVMU_SFR_T1CNT_T1HIE_MASK)
-                        EvmuPic_raiseIrq(pDevice->pPic, EVMU_IRQ_T1);
                 }
             }
         }

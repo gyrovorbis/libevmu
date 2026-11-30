@@ -2,6 +2,7 @@
 #include "evmu_memory_test_suite.h"
 #include "evmu_cpu_test_suite.h"
 #include "evmu_isa_test_suite.h"
+#include "evmu_pic_test_suite.h"
 #include <stdlib.h>
 
 #if defined(__DREAMCAST__) && !defined(NDEBUG)
@@ -21,6 +22,8 @@ int main(int argc, const char* pArgv[]) {
                                  GBL_TEST_SUITE(GBL_OBJECT_NEW(EvmuCpuTestSuite)));
     GblTestScenario_enqueueSuite(pScenario,
                                  GBL_TEST_SUITE(GBL_OBJECT_NEW(EvmuIsaTestSuite)));
+    GblTestScenario_enqueueSuite(pScenario,
+                                 GBL_TEST_SUITE(GBL_OBJECT_NEW(EvmuPicTestSuite)));
 
     const GBL_RESULT result = GblTestScenario_run(pScenario, argc, pArgv);
 

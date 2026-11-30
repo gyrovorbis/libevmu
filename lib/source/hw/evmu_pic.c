@@ -72,9 +72,9 @@ EVMU_EXPORT EvmuIrqMask EvmuPic_irqsEnabledByPriority(const EvmuPic* pSelf, EVMU
             mask |= 1 << EVMU_IRQ_EXT_INT1;
         }
     } else {
-        //Only check for high and low priority interrupts if bit IE7 of the Interrupt Enable SFR is set (unmasking them)
-        if(priority == EVMU_IRQ_PRIORITY_HIGH ||
-                (pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_IE)] & EVMU_SFR_IE_IE7_MASK)) {
+        // IE7 gates both normal priority levels. INT0 and INT1 at highest
+        // priority are handled separately above.
+        if(pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_IE)] & EVMU_SFR_IE_IE7_MASK) {
             mask |= INT_MASK_FROM_IP_BIT_(EVMU_SFR_IP_P3,   priority, EVMU_IRQ_P3);
             mask |= INT_MASK_FROM_IP_BIT_(EVMU_SFR_IP_SIO1, priority, EVMU_IRQ_SIO1);
             mask |= INT_MASK_FROM_IP_BIT_(EVMU_SFR_IP_SIO0, priority, EVMU_IRQ_SIO0);
@@ -97,7 +97,7 @@ EVMU_EXPORT EvmuIrqMask EvmuPic_irqsEnabledByPriority(const EvmuPic* pSelf, EVMU
         }
     }
     return mask;
-#undef INT_MASK_FROM_PRIORITY_BIT_
+#undef INT_MASK_FROM_IP_BIT_
 }
 
 EVMU_EXPORT EvmuIrqMask EvmuPic_irqsActive(const EvmuPic* pSelf) {
@@ -128,7 +128,27 @@ GblBool EvmuPic__retiInstruction(EvmuPic_* pSelf_) {
 }
 
 
-static int EvmuPic__checkInterrupt_(EvmuPic_* pSelf_, EVMU_IRQ_PRIORITY p) {
+static EvmuIrqMask EvmuPic__pendingIrqs_(const EvmuPic_* pSelf_) {
+    const EvmuRam_* pRam = pSelf_->pRam;
+    const EvmuWord t0cnt = pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T0CNT)];
+    const EvmuWord t1cnt = pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T1CNT)];
+    const EvmuWord t0High = EVMU_SFR_T0CNT_P0HOVF_MASK | EVMU_SFR_T0CNT_T0HIE_MASK;
+    const EvmuWord t1Low  = EVMU_SFR_T1CNT_T1LOVF_MASK | EVMU_SFR_T1CNT_T1LIE_MASK;
+    const EvmuWord t1High = EVMU_SFR_T1CNT_T1HOVF_MASK | EVMU_SFR_T1CNT_T1HIE_MASK;
+    EvmuIrqMask pending = pSelf_->intReq;
+
+    // VMU experiments 0080 and 0081: T0H and T1 remain pending while the
+    // overflow flag and its local enable are set. Taking the vector does
+    // not acknowledge either Timer 1 source.
+    if((t0cnt & t0High) == t0High)
+        pending |= 1u << EVMU_IRQ_T0H;
+    if((t1cnt & t1Low) == t1Low || (t1cnt & t1High) == t1High)
+        pending |= 1u << EVMU_IRQ_T1;
+
+    return pending;
+}
+
+static int EvmuPic__checkInterrupt_(EvmuPic_* pSelf_, EVMU_IRQ_PRIORITY p, EvmuIrqMask pending) {
     EvmuRam_* pRam_ = pSelf_->pRam;
     EvmuRam*  pRam  = EVMU_RAM_PUBLIC_(pRam_);
     EvmuDevice*  pDevice  = EvmuPeripheral_device(EVMU_PERIPHERAL(EVMU_PIC_PUBLIC_(pSelf_)));
@@ -138,8 +158,8 @@ static int EvmuPic__checkInterrupt_(EvmuPic_* pSelf_, EVMU_IRQ_PRIORITY p) {
     for(uint16_t i = 0; i < EVMU_IRQ_COUNT; ++i) {
         uint16_t interrupt = (1 << i);
         // Check if request should be accepted
-        if(priorityMask & interrupt & pSelf_->intReq) {
-            pSelf_->intReq &= ~interrupt;          //clear request
+        if(priorityMask & interrupt & pending) {
+            pSelf_->intReq &= ~interrupt; // Consume explicitly raised requests.
             pSelf_->intStack[p] = interrupt;
             EvmuRam_pushStack(pRam,  EvmuCpu_pc(pDevice->pCpu) & 0xff);
             EvmuRam_pushStack(pRam, (EvmuCpu_pc(pDevice->pCpu) & 0xff00) >> 8);   //push return address
@@ -165,20 +185,21 @@ EVMU_EXPORT GblBool EvmuPic_update(EvmuPic* pSelf) {
         return GBL_FALSE;
     }
 
+    const EvmuIrqMask pending = EvmuPic__pendingIrqs_(pSelf_);
     if(!EvmuPic_irqsActive(pSelf)) {
         for(int p = pSelf_->prevIntPriority - 1; p >= EVMU_IRQ_PRIORITY_LOW; --p) {
-            if(EvmuPic__checkInterrupt_(pSelf_, (EVMU_IRQ_PRIORITY)p)) return GBL_TRUE;
+            if(EvmuPic__checkInterrupt_(pSelf_, (EVMU_IRQ_PRIORITY)p, pending)) return GBL_TRUE;
         }
 
         for(int p = EVMU_IRQ_PRIORITY_HIGH; p >= pSelf_->prevIntPriority; --p) {
-            if(EvmuPic__checkInterrupt_(pSelf_, (EVMU_IRQ_PRIORITY)p)) return GBL_TRUE;
+            if(EvmuPic__checkInterrupt_(pSelf_, (EVMU_IRQ_PRIORITY)p, pending)) return GBL_TRUE;
         }
     } else {
         for(int p = EVMU_IRQ_PRIORITY_HIGHEST; p >= EVMU_IRQ_PRIORITY_LOW; --p) {
             if(pSelf_->intStack[p]) {
                 break;
             }
-            if(EvmuPic__checkInterrupt_(pSelf_, (EVMU_IRQ_PRIORITY)p)) return GBL_TRUE;
+            if(EvmuPic__checkInterrupt_(pSelf_, (EVMU_IRQ_PRIORITY)p, pending)) return GBL_TRUE;
 
         }
     }
