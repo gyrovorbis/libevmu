@@ -304,7 +304,112 @@ GBL_TEST_CASE(timer0InterruptEntryMatchesHardware) {
     GBL_TEST_CASE_END;
 }
 
+GBL_TEST_CASE(lowerPriorityTimerResumesAfterReti) {
+    EvmuDevice* pDevice = pFixture->pDevice;
+    EvmuCpu* pCpu = pDevice->pCpu;
+    EvmuRam* pRam = pDevice->pRam;
+    enum {
+        LAUNCH = 0x0200,
+        HALT_ONE_CYCLE_RESUME = 0x0210,
+        HALT_TWO_CYCLE_RESUME = 0x0220,
+        HIGH_HANDLER = 0x0300,
+        BEFORE_RETURN = 0x0400,
+        MARKER = 0x32,
+        CONTROL_BEFORE_RETURN = 0x33
+    };
+    const struct {
+        EvmuAddress vector, control, lowReload, highReload;
+        EvmuWord run, priority, overflow;
+    } timers[] = {
+        { EVMU_ISR_ADDR_T0H, EVMU_ADDRESS_SFR_T0CNT,
+          EVMU_ADDRESS_SFR_T0LR, EVMU_ADDRESS_SFR_T0HR,
+          0xe4, EVMU_SFR_IP_T0H_MASK, EVMU_SFR_T0CNT_P0HOVF_MASK },
+        { EVMU_ISR_ADDR_T1, EVMU_ADDRESS_SFR_T1CNT,
+          EVMU_ADDRESS_SFR_T1LR, EVMU_ADDRESS_SFR_T1HR,
+          0x41, EVMU_SFR_IP_T1_MASK, EVMU_SFR_T1CNT_T1LOVF_MASK },
+    };
+    // Timing probe 0085, build 520484bc. All 24 rows matched on four VMUs.
+    const struct {
+        unsigned nops;
+        GblBool pendingBeforeReturn;
+        EvmuWord markerAtEntry;
+    } cases[] = {
+        { 52, GBL_FALSE, 2 },
+        { 54, GBL_FALSE, 1 },
+        { 56, GBL_FALSE, 1 },
+        { 58, GBL_TRUE,  1 },
+        { 60, GBL_TRUE,  1 },
+        { 68, GBL_TRUE,  1 },
+    };
+
+    for(unsigned mode = 0; mode < 4; ++mode) {
+        const unsigned high = mode & 1u;
+        const unsigned low = high ^ 1u;
+        const GblBool twoCycleResume = (mode & 2u) != 0;
+        const EvmuAddress halt = twoCycleResume ? HALT_TWO_CYCLE_RESUME : HALT_ONE_CYCLE_RESUME;
+        const EvmuAddress resume = halt + 2;
+        const EvmuAddress secondInstruction = resume + (twoCycleResume ? 3 : 2);
+
+        for(size_t i = 0; i < GBL_COUNT_OF(cases); ++i) {
+            const EvmuAddress sled = BEFORE_RETURN - cases[i].nops;
+            const EvmuWord program[] = {
+                [EVMU_ISR_ADDR_T0H] = EVMU_OPCODE_JMPF, HIGH_HANDLER >> 8, HIGH_HANDLER & 0xff,
+                [EVMU_ISR_ADDR_T1] = EVMU_OPCODE_JMPF, HIGH_HANDLER >> 8, HIGH_HANDLER & 0xff,
+                [LAUNCH] = EVMU_OPCODE_MOV | 1, (EvmuWord)timers[high].control, timers[high].run,
+                EVMU_OPCODE_JMPF, halt >> 8, (EvmuWord)halt,
+                [HALT_ONE_CYCLE_RESUME] = EVMU_OPCODE_SET1 | 0x10, (EvmuWord)EVMU_ADDRESS_SFR_PCON,
+                EVMU_OPCODE_INC, MARKER, EVMU_OPCODE_MOV, MARKER, 2, EVMU_OPCODE_BR, 0xfe,
+                [HALT_TWO_CYCLE_RESUME] = EVMU_OPCODE_SET1 | 0x10, (EvmuWord)EVMU_ADDRESS_SFR_PCON,
+                EVMU_OPCODE_MOV, MARKER, 1, EVMU_OPCODE_MOV, MARKER, 2, EVMU_OPCODE_BR, 0xfe,
+                [HIGH_HANDLER] = EVMU_OPCODE_MOV | 1, (EvmuWord)timers[high].control, 0,
+                EVMU_OPCODE_MOV | 1, (EvmuWord)timers[low].control, timers[low].run,
+                EVMU_OPCODE_MOV | 1, (EvmuWord)timers[low].lowReload, 0,
+                EVMU_OPCODE_MOV | 1, (EvmuWord)timers[low].highReload, 0,
+                EVMU_OPCODE_JMPF, sled >> 8, (EvmuWord)sled,
+                // The space before BEFORE_RETURN is filled with NOPs.
+                [BEFORE_RETURN] = EVMU_OPCODE_LD | 1, (EvmuWord)timers[low].control,
+                EVMU_OPCODE_ST, CONTROL_BEFORE_RETURN, EVMU_OPCODE_RETI
+            };
+
+            resetInterruptProbe_(pDevice);
+            GBL_TEST_CALL(EvmuRam_setProgramSrc(pRam, EVMU_PROGRAM_SRC_FLASH_BANK_0));
+            for(EvmuAddress pc = 0; pc < sizeof(program); ++pc)
+                GBL_TEST_CALL(EvmuRam_writeProgram(pRam, pc, program[pc]));
+            EvmuCpu_setPc(pCpu, LAUNCH);
+            EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_SP, 0x81);
+            EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_PSW, 0);
+            EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_IE, EVMU_SFR_IE_IE7_MASK);
+            EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_IP, timers[high].priority);
+            EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_T0PRR, 0xff);
+            EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_T0LR, 0xc0);
+            EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_T0HR, 0xff);
+            EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_T1LR, 0xc0);
+
+            const EvmuAddress expectedLowPc =
+                cases[i].markerAtEntry == 1 ? secondInstruction : secondInstruction + 3;
+            const EvmuAddress vectors[] = { timers[high].vector, timers[low].vector };
+            const EvmuAddress returnPcs[] = { resume, expectedLowPc };
+            for(size_t entry = 0; entry < GBL_COUNT_OF(vectors); ++entry) {
+                for(unsigned step = 0; step < 128 && EvmuCpu_pc(pCpu) != vectors[entry]; ++step)
+                    GBL_TEST_CALL(EvmuIBehavior_update(EVMU_IBEHAVIOR(pDevice), 1));
+                GBL_TEST_COMPARE(EvmuCpu_pc(pCpu), vectors[entry]);
+                GBL_TEST_COMPARE(EvmuRam_readData(pRam, EVMU_ADDRESS_SFR_SP), 0x83);
+                const EvmuAddress savedPc = EvmuRam_readData(pRam, 0x82) |
+                                            (EvmuRam_readData(pRam, 0x83) << 8);
+                GBL_TEST_COMPARE(savedPc, returnPcs[entry]);
+            }
+            GBL_TEST_COMPARE(EvmuRam_readData(pRam, MARKER), cases[i].markerAtEntry);
+            const GblBool pending =
+                (EvmuRam_readData(pRam, CONTROL_BEFORE_RETURN) & timers[low].overflow) != 0;
+            GBL_TEST_COMPARE(pending, cases[i].pendingBeforeReturn);
+        }
+    }
+
+    GBL_TEST_CASE_END;
+}
+
 GBL_TEST_REGISTER(timer0HighInterruptMasks,
                   timerInterruptArbitration,
                   timer1SharedVectorReentry,
-                  timer0InterruptEntryMatchesHardware);
+                  timer0InterruptEntryMatchesHardware,
+                  lowerPriorityTimerResumesAfterReti);

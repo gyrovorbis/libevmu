@@ -83,6 +83,21 @@ the tested instruction.
   `07` after `RETI`. These samples include time up to the vector's register
   read. They leave the exact internal acceptance cycle open.
 
+\subsection lower_priority_after_reti Lower-priority request after RETI
+
+When a lower-priority timer interrupt was already pending before a
+higher-priority handler executed `RETI`, the VMU executed exactly one
+resumed foreground instruction before taking the lower-priority interrupt.
+The low handler saw the foreground marker and the return PC immediately
+after that instruction. It entered at the same stack depth as the high
+handler, after the high handler had returned.
+
+Four standalone VMUs reproduced this in timing probe 0085, with Timer 0H
+and Timer 1L each serving as the higher-priority source. The result held
+for both a one-cycle `INC` and a two-cycle `MOV` as the first foreground
+instruction. At the shortest timer delay, the low overflow flag was
+still clear at the pre-return sample and two foreground instructions ran
+before low-priority delivery. [Sega VMU Hardware Manual, VMD-151](https://dmitry.gr/images/VMU.pdf#page=319)
 
 */
 
@@ -435,6 +450,7 @@ RET     |10100000|2
 
 \subsection reti RETI
 Returns from an interrupt, popping the PC from the stack, with the upper byte being popped first, followed by the lower byte. No PSW flags are modified.
+See \ref lower_priority_after_reti for the timing of a pending lower-priority request.
 Mnemonic|Encoding|Cycles
 --------|--------|------
 RETI    |10110000|2
