@@ -202,13 +202,12 @@ static unsigned advanceChainedReloadCounter16_(EvmuTimer* pTimer,
     return highOverflowCount;
 }
 
-static void EvmuTimers_updateBaseTimer_(EvmuTimers* pSelf) {
+static void EvmuTimers_updateBaseTimer_(EvmuTimers* pSelf, unsigned cycles) {
     EvmuTimers_* pSelf_  = EVMU_TIMERS_(pSelf);
     EvmuRam_*    pRam    = pSelf_->pRam;
     EvmuDevice*  pDevice = EvmuPeripheral_device(EVMU_PERIPHERAL(pSelf));
     EvmuWord btcr = EvmuRam_readData(pDevice->pRam, EVMU_ADDRESS_SFR_BTCR);
-    const unsigned cpuCycles = (unsigned)EvmuCpu_cycles(pDevice->pCpu);
-    const unsigned elapsed = baseTimerTicksElapsed_(pSelf, pDevice, cpuCycles);
+    const unsigned elapsed = baseTimerTicksElapsed_(pSelf, pDevice, cycles);
 
     if(!(btcr & EVMU_SFR_BTCR_OP_CTRL_MASK))
         return;
@@ -235,12 +234,10 @@ static void EvmuTimers_updateBaseTimer_(EvmuTimers* pSelf) {
     }
 }
 
-static void EvmuTimers_updateTimer0_(EvmuTimers* pSelf) {
+static void EvmuTimers_updateTimer0_(EvmuTimers* pSelf, unsigned cycles) {
     EvmuTimers_* pSelf_  = EVMU_TIMERS_(pSelf);
     EvmuRam_* pRam = pSelf_->pRam;
     EvmuDevice*  pDevice = EvmuPeripheral_device(EVMU_PERIPHERAL(pSelf));
-
-    int cy = EvmuCpu_cycles(pDevice->pCpu);
 
     /* Timer 0 */
     //T0H overflow or interrupts enabled
@@ -249,7 +246,7 @@ static void EvmuTimers_updateTimer0_(EvmuTimers* pSelf) {
         int c0=0;
         const unsigned gatedCycles =
             consumeStartDelay_(&pSelf_->timer0.startDelayCycles,
-                               (unsigned)cy);
+                               cycles);
 
         //find out how many times greater t0base is than t0scale
         if((pSelf_->timer0.tbase += (int)gatedCycles) >= pSelf_->timer0.tscale)
@@ -270,9 +267,6 @@ static void EvmuTimers_updateTimer0_(EvmuTimers* pSelf) {
                 {
                     //set overflow flags for both T0L and T0H
                     pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T0CNT)] |= EVMU_SFR_T0CNT_P0HOVF_MASK|EVMU_SFR_T0CNT_T0LOVF_MASK;
-                    //if T0H interrupts are enabled
-                    if(pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T0CNT)]&EVMU_SFR_T0CNT_T0HIE_MASK)
-                        EvmuPic_raiseIrq(pDevice->pPic, EVMU_IRQ_T0H);
                 }
             } else {
                 //Update T0L as 8-bit
@@ -294,8 +288,6 @@ static void EvmuTimers_updateTimer0_(EvmuTimers* pSelf) {
                                               pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T0HR)]))
                     {
                         pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T0CNT)] |= EVMU_SFR_T0CNT_P0HOVF_MASK;
-                        if(pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T0CNT)]&EVMU_SFR_T0CNT_T0HIE_MASK)
-                            EvmuPic_raiseIrq(pDevice->pPic, EVMU_IRQ_T0H);
                     }
                 }
             }
@@ -303,74 +295,54 @@ static void EvmuTimers_updateTimer0_(EvmuTimers* pSelf) {
     }
 }
 
-static void EvmuTimers_updateTimer1_(EvmuTimers* pSelf) {
-    EvmuTimers_* pSelf_ = EVMU_TIMERS_(pSelf);
+static void EvmuTimers_updateTimer1_(EvmuTimers* pSelf, unsigned cycles) {
+    EvmuTimers_* pSelf_  = EVMU_TIMERS_(pSelf);
     EvmuRam_* pRam = pSelf_->pRam;
-    EvmuDevice*  pDevice = EvmuPeripheral_device(EVMU_PERIPHERAL(pSelf));
 
-    const unsigned cy =
-        consumeStartDelay_(&pSelf_->timer1.startDelayCycles,
-                           (unsigned)EvmuCpu_cycles(pDevice->pCpu));
+    cycles = consumeStartDelay_(&pSelf_->timer1.startDelayCycles, cycles);
+    if(!cycles)
+        return;
 
-    //Interrupts enabled for T1H or overflow on T1H
-    if(cy &&
-       (pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T1CNT)] &
-        (EVMU_SFR_T1CNT_T1HRUN_MASK|EVMU_SFR_T1CNT_T1LRUN_MASK)))
-    {
+    EvmuWord* pControl = &pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T1CNT)];
+    const GblBool lowRunning = (*pControl & EVMU_SFR_T1CNT_T1LRUN_MASK) != 0;
+    const GblBool highRunning = (*pControl & EVMU_SFR_T1CNT_T1HRUN_MASK) != 0;
+    const GblBool longMode = (*pControl & EVMU_SFR_T1CNT_T1LONG_MASK) != 0;
+    const EvmuWord reloadLow = pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T1LR)];
+    const EvmuWord reloadHigh = pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T1HR)];
+    EvmuTimer* pCounter = &pSelf_->timer1.base;
 
-        //Both T1H and T1L running, T1 set to 16-bit mode
-        if((pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T1CNT)] & (EVMU_SFR_T1CNT_T1LONG_MASK|EVMU_SFR_T1CNT_T1HRUN_MASK|EVMU_SFR_T1CNT_T1LRUN_MASK)) ==
-                (EVMU_SFR_T1CNT_T1LONG_MASK|EVMU_SFR_T1CNT_T1HRUN_MASK|EVMU_SFR_T1CNT_T1LRUN_MASK))
-        {
-            unsigned lowOverflowCount = 0;
-            if(advanceChainedReloadCounter16_(&pSelf_->timer1.base,
-                                              cy,
-                                              pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T1LR)],
-                                              pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T1HR)],
-                                              &lowOverflowCount))
-            {
-                pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T1CNT)] |= EVMU_SFR_T1CNT_T1HOVF_MASK;
-                if(pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T1CNT)] & EVMU_SFR_T1CNT_T1HIE_MASK)
-                    EvmuPic_raiseIrq(pDevice->pPic, EVMU_IRQ_T1);
-            }
+    if(longMode && lowRunning) {
+        // VMD-87 uses T1HRUN to select the clock period in long mode.
+        const unsigned ticks = highRunning? cycles : cycles * 2u;
+        unsigned lowOverflowCount;
+        const unsigned highOverflowCount =
+            advanceChainedReloadCounter16_(pCounter, ticks, reloadLow, reloadHigh,
+                                           &lowOverflowCount);
 
-            if(lowOverflowCount)
-                pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T1CNT)] |= EVMU_SFR_T1CNT_T1LOVF_MASK;
-        } else {
-            //If T1L is running as 8-bit timer
-            if(pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T1CNT)] & EVMU_SFR_T1CNT_T1LRUN_MASK) {
-                if(advanceReloadCounter8(&pSelf_->timer1.base.tl,
-                                          (unsigned)cy,
-                                          pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T1LR)]))
-                {
-                    pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T1CNT)] |= EVMU_SFR_T1CNT_T1LOVF_MASK;
-
-                    if(!(pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T1CNT)] & EVMU_SFR_T1CNT_T1LONG_MASK))
-                        EvmuBuzzer__timer1Mode1Reload_(pSelf_->pBuzzer);
-
-                    if(pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T1CNT)] & EVMU_SFR_T1CNT_T1LIE_MASK)
-                        EvmuPic_raiseIrq(pDevice->pPic, EVMU_IRQ_T1);
-                }
-            }
-            //If T1H is running as 8-bit timer
-            if(pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T1CNT)] & EVMU_SFR_T1CNT_T1HRUN_MASK) {
-                if(advanceReloadCounter8(&pSelf_->timer1.base.th,
-                                          (unsigned)cy,
-                                          pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T1HR)]))
-                {
-                    pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T1CNT)] |= EVMU_SFR_T1CNT_T1HOVF_MASK;
-                    if(pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T1CNT)] & EVMU_SFR_T1CNT_T1HIE_MASK)
-                        EvmuPic_raiseIrq(pDevice->pPic, EVMU_IRQ_T1);
-                }
-            }
-        }
+        if(lowOverflowCount)
+            *pControl |= EVMU_SFR_T1CNT_T1LOVF_MASK;
+        if(highOverflowCount)
+            *pControl |= EVMU_SFR_T1CNT_T1HOVF_MASK;
+        return;
     }
+
+    if(lowRunning && advanceReloadCounter8(&pCounter->tl, cycles, reloadLow)) {
+        *pControl |= EVMU_SFR_T1CNT_T1LOVF_MASK;
+        EvmuBuzzer__timer1Mode1Reload_(pSelf_->pBuzzer);
+    }
+    if(highRunning && advanceReloadCounter8(&pCounter->th, cycles, reloadHigh))
+        *pControl |= EVMU_SFR_T1CNT_T1HOVF_MASK;
+}
+
+void EvmuTimers__advance(EvmuTimers* pSelf, unsigned cycles) {
+    EvmuTimers_updateBaseTimer_(pSelf, cycles);
+    EvmuTimers_updateTimer0_(pSelf, cycles);
+    EvmuTimers_updateTimer1_(pSelf, cycles);
 }
 
 EVMU_EXPORT void EvmuTimers_update(EvmuTimers* pSelf) {
-    EvmuTimers_updateBaseTimer_(pSelf);
-    EvmuTimers_updateTimer0_(pSelf);
-    EvmuTimers_updateTimer1_(pSelf);
+    EvmuDevice* pDevice = EvmuPeripheral_device(EVMU_PERIPHERAL(pSelf));
+    EvmuTimers__advance(pSelf, (unsigned)EvmuCpu_cycles(pDevice->pCpu));
 }
 
 EVMU_EXPORT EVMU_TIMER1_MODE EvmuTimers_timer1Mode(const EvmuTimers* pSelf) {

@@ -115,6 +115,16 @@ static EVMU_RESULT EvmuCpu_decode_(EvmuCpu* pSelf, const EvmuInstruction* pEncod
     GBL_CTX_END();
 }
 
+static unsigned EvmuCpu_serviceInterrupt_(EvmuDevice* pDevice,
+                                          EvmuIrqSelection selection) {
+    if(!EvmuPic__serviceIrq(pDevice->pPic, selection))
+        return 0;
+
+    const unsigned entryCycles = 2;
+    EvmuTimers__advance(pDevice->pTimers, entryCycles);
+    return entryCycles;
+}
+
 static EVMU_RESULT EvmuCpu_runNext_(EvmuCpu* pSelf) {
     GBL_CTX_BEGIN(NULL);
 
@@ -130,6 +140,18 @@ static EVMU_RESULT EvmuCpu_runNext_(EvmuCpu* pSelf) {
 
     //Decode instruction
     GBL_VCALL(EvmuCpu, pFnDecode, pSelf, &pSelf_->curInstr.encoded, &pSelf_->curInstr.decoded);
+
+    EvmuPic* pPic = pDevice->pPic;
+    EvmuIrqSelection selection = { EVMU_IRQ_COUNT, EVMU_IRQ_PRIORITY_NONE };
+    if(pSelf_->timedStep) {
+        // Sample before the final cycle. An instruction can change the
+        // flags in that cycle after the controller selected a request.
+        pSelf_->stepCycles = pSelf_->curInstr.pFormat->cc;
+        if(pSelf_->stepCycles > 1)
+            EvmuTimers__advance(pDevice->pTimers, pSelf_->stepCycles - 1);
+        selection = EvmuPic__selectIrq(pPic);
+        EvmuTimers__advance(pDevice->pTimers, 1);
+    }
 
     //Advance program counter
     EvmuCpu_setPc(pSelf, EvmuCpu_pc(pSelf) + pSelf_->curInstr.pFormat->bytes);
@@ -149,6 +171,9 @@ static EVMU_RESULT EvmuCpu_runNext_(EvmuCpu* pSelf) {
                                                        EVMU_ADDRESS_SFR_EXT) | 0x1);
         }
     }
+
+    if(pSelf_->timedStep)
+        pSelf_->stepCycles += EvmuCpu_serviceInterrupt_(pDevice, selection);
 
     GBL_CTX_END();
 }
@@ -577,6 +602,7 @@ static EVMU_RESULT EvmuCpu_IBehavior_update_(EvmuIBehavior* pIBehav, EvmuTicks t
     EvmuCpu*     pSelf    = EVMU_CPU(pIBehav);
     EvmuDevice*  pDevice  = EvmuPeripheral_device(EVMU_PERIPHERAL(pIBehav));
     EvmuDevice_* pDevice_ = EVMU_DEVICE_(pDevice);
+    EvmuCpu_* pSelf_ = EVMU_CPU_(pSelf);
     //do timing in time domain, so when clock frequency changes, it's automatically handled
     double time = 0.0;
     double deltaTime = (double)ticks / 1000000000.0;
@@ -589,15 +615,22 @@ static EVMU_RESULT EvmuCpu_IBehavior_update_(EvmuIBehavior* pIBehav, EvmuTicks t
         const GblBool hold = (pcon & EVMU_SFR_PCON_HOLD_MASK) != 0;
         const GblBool halt = (pcon & EVMU_SFR_PCON_HALT_MASK) != 0;
 
-        if(!hold) {
-            EvmuPic_update(EVMU_PIC_PUBLIC_(pDevice_->pPic));
-            EvmuTimers_update(EVMU_TIMERS_PUBLIC_(pDevice_->pTimers));
+        const double cycleTime = EvmuClock_systemSecsPerCycle(pDevice->pClock);
+        unsigned cycles = 1;
+        if(halt && !hold) {
+            const EvmuIrqSelection selection = EvmuPic__selectIrq(pDevice->pPic);
+            EvmuTimers__advance(pDevice->pTimers, 1);
+            cycles += EvmuCpu_serviceInterrupt_(pDevice, selection);
+        } else if(!hold) {
+            pSelf_->stepCycles = 1;
+            pSelf_->timedStep = GBL_TRUE;
+            const EVMU_RESULT result = EvmuCpu_runNext(pSelf);
+            pSelf_->timedStep = GBL_FALSE;
+            GBL_CTX_VERIFY_CALL(result);
+            cycles = pSelf_->stepCycles;
         }
 
-        if(!halt && !hold)
-            EvmuCpu_runNext(pSelf);
-
-        const double cpuTime = EvmuCpu_secs(pSelf);
+        const double cpuTime = cycles * cycleTime;
         time += cpuTime;
         if(!hold)
             EvmuIBehavior_update(EVMU_IBEHAVIOR(pDevice->pLcd), cpuTime*1000000.0);

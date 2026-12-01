@@ -42,6 +42,8 @@ GBL_DECLARE_STRUCT(EvmuTimers_) {
     EvmuBaseTimer baseTimer;
 };
 
+void EvmuTimers__advance(EvmuTimers* pSelf, unsigned cycles);
+
 GBL_DECLS_END
 
 #endif // EVMU_TIMERS__H
