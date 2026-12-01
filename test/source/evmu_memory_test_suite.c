@@ -315,8 +315,8 @@ static GBL_RESULT EvmuRamTestSuite_rrHardwareWriteReadback_(GblTestSuite* pSelf,
     const EvmuWord rrValues[] = { 0x00, 0x00, 0x00, 0x21 };
     enum { ramCanary = 0x22, delayIterations = 127 };
 
-    // Physical VMU experiment 0101, batch 0007. The fixture supplies the
-    // captured initial RR state independently of the firmware write path.
+    // Seed the RR values before testing firmware writes to the protected
+    // bits. The RAM control checks that an ordinary store takes effect.
     const struct {
         EvmuAddress address;
         EvmuWord mask;

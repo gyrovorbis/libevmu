@@ -136,9 +136,9 @@ static EvmuIrqMask EvmuPic__pendingIrqs_(const EvmuPic_* pSelf_) {
     const EvmuWord t1High = EVMU_SFR_T1CNT_T1HOVF_MASK | EVMU_SFR_T1CNT_T1HIE_MASK;
     EvmuIrqMask pending = pSelf_->intReq;
 
-    // VMU experiments 0080 and 0081: T0H and T1 remain pending while the
-    // overflow flag and its local enable are set. Taking the vector does
-    // not acknowledge either Timer 1 source.
+    // T0H and T1 requests stay pending while their overflow flag and
+    // local enable are set. Each source on the shared Timer 1 vector
+    // is acknowledged by clearing its own flag.
     if((t0cnt & t0High) == t0High)
         pending |= 1u << EVMU_IRQ_T0H;
     if((t1cnt & t1Low) == t1Low || (t1cnt & t1High) == t1High)
@@ -165,9 +165,8 @@ EvmuIrqSelection EvmuPic__selectIrq(EvmuPic* pSelf) {
     if(!pending)
         return none;
 
-    // Probe 0086: once the outermost handler returns, normal IRQs
-    // compete by their current priority again. An active handler
-    // still permits only interrupts above its own priority.
+    // With no active handler, check normal priorities from high to low.
+    // Only a higher-priority request can preempt an active handler.
     const int topPriority = EvmuPic_irqsActive(pSelf) ?
                             EVMU_IRQ_PRIORITY_HIGHEST : EVMU_IRQ_PRIORITY_HIGH;
     for(int p = topPriority; p >= EVMU_IRQ_PRIORITY_LOW; --p) {

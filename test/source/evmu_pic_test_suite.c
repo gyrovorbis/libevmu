@@ -42,8 +42,7 @@ static GblBool waitForFlags_(EvmuDevice* pDevice, EvmuAddress addr, EvmuWord fla
 }
 
 static GblBool pollInterrupt_(EvmuPic* pPic) {
-    // Permit the existing post-RETI acceptance delay. The hardware rows
-    // establish delivery and vector order independently of exact latency.
+    // Poll again if the first update consumes the post-RETI acceptance delay.
     return EvmuPic_update(pPic) || EvmuPic_update(pPic);
 }
 
@@ -58,8 +57,8 @@ GBL_TEST_CASE(timer0HighInterruptMasks) {
     const EvmuWord running = EVMU_SFR_T0CNT_P0LONG_MASK |
                              EVMU_SFR_T0CNT_P0LRUN_MASK |
                              EVMU_SFR_T0CNT_P0HRUN_MASK;
-    // Physical VMU experiment 0080 cases 01–07. Overflow a 16-bit
-    // counter from FFFC while one or both interrupt gates are closed.
+    // Overflow the 16-bit counter while the master or local gate is closed.
+    // Vary whether the flag is cleared before unmasking.
     const struct {
         EvmuWord initialMaster;
         EvmuWord initialLocal;
@@ -122,8 +121,7 @@ GBL_TEST_CASE(timerInterruptArbitration) {
     const EvmuWord t0High = EVMU_SFR_IP_T0H_MASK;
     const EvmuWord t1High = EVMU_SFR_IP_T1_MASK;
     const EvmuWord priorities[] = { 0, t0High, t1High, t0High | t1High };
-    // Physical VMU experiment 0081 cases 0–7. The pre-gate controls were
-    // EE and 43, respectively. The first source to set its flag varied.
+    // Set both flags with IE7 clear, varying which timer overflows first.
     const EvmuAddress addresses[] = { EVMU_ADDRESS_SFR_T0CNT, EVMU_ADDRESS_SFR_T1CNT };
     const EvmuWord running[] = { 0xe4, 0x41 };
     const EvmuWord flags[] = { EVMU_SFR_T0CNT_P0HOVF_MASK, EVMU_SFR_T1CNT_T1LOVF_MASK };
@@ -166,10 +164,8 @@ GBL_TEST_CASE(timer1SharedVectorReentry) {
     const EvmuWord flags = EVMU_SFR_T1CNT_T1LOVF_MASK | EVMU_SFR_T1CNT_T1HOVF_MASK;
     const EvmuWord firstFlag[] = { EVMU_SFR_T1CNT_T1LOVF_MASK, EVMU_SFR_T1CNT_T1HOVF_MASK };
 
-    // Physical VMU experiment 0081 cases 14–15. Natural overflows leave
-    // both flags pending, then both counters stop. The hardware reads
-    // 0F -> 0D -> 05 when acknowledging low first, or 0F -> 07 -> 05
-    // when acknowledging high first.
+    // Stop both counters with their flags set. Acknowledging either
+    // source leaves the other pending on the shared vector.
     for(size_t i = 0; i < sizeof(firstFlag) / sizeof(firstFlag[0]); ++i) {
         resetInterruptProbe_(pDevice);
         EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_T1LR, 0x80);
@@ -207,8 +203,8 @@ GBL_TEST_CASE(timer0InterruptEntryMatchesHardware) {
     const EvmuAddress foreground = 0x0400;
     const EvmuAddress vector = EVMU_ISR_ADDR_T0H;
 
-    // Sega VMU timing probe 0084, four units. Keep the timer seed,
-    // durations and vector read, and relocate the observed return PCs.
+    // Vary T0H overflow timing around flag clears and RETI. Check the
+    // saved PC, stack depth, and live T0L at the vector.
     enum { RAM_CLEAR, HIGH_CLEAR, LOW_CLEAR, RETURN, BRANCH_THEN_RETURN };
     const struct {
         unsigned arm, nops;
@@ -328,7 +324,8 @@ GBL_TEST_CASE(lowerPriorityTimerResumesAfterReti) {
           EVMU_ADDRESS_SFR_T1LR, EVMU_ADDRESS_SFR_T1HR,
           0x41, EVMU_SFR_IP_T1_MASK, EVMU_SFR_T1CNT_T1LOVF_MASK },
     };
-    // Timing probe 0085, build 520484bc. All 24 rows matched on four VMUs.
+    // Vary the delay so the low overflow can occur on either side of the
+    // high handler's final flag read.
     const struct {
         unsigned nops;
         GblBool pendingBeforeReturn;
@@ -419,10 +416,8 @@ GBL_TEST_CASE(pendingTimersUsePriorityAfterReti) {
         EVMU_OPCODE_INC, MARKER,
         EVMU_OPCODE_INC, MARKER,
     };
-    // Probe 0086 (build CA619D24): both timers were stopped after
-    // natural overflow. Recreate the recorded control values for each
-    // pending mask and priority assignment, using the hardware PCs
-    // and foreground markers.
+    // Use stopped timers so the flag state at RETI determines which
+    // requests can be serviced after the foreground resumes.
     const struct {
         EvmuAddress vector, control, outerPc;
         EvmuWord priority, stopped, flag, outerMarker;
