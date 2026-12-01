@@ -119,7 +119,6 @@ GblBool EvmuPic__retiInstruction(EvmuPic_* pSelf_) {
     pSelf_->processThisInstr = 0;
     for(int p = EVMU_IRQ_PRIORITY_HIGHEST; p >= EVMU_IRQ_PRIORITY_LOW; --p) {
         if(pSelf_->intStack[p]) {
-            pSelf_->prevIntPriority = p;
             pSelf_->intStack[p] = 0;
             return 1;
         }
@@ -166,21 +165,15 @@ EvmuIrqSelection EvmuPic__selectIrq(EvmuPic* pSelf) {
     if(!pending)
         return none;
 
-    if(!EvmuPic_irqsActive(pSelf)) {
-        for(int p = pSelf_->prevIntPriority - 1; p >= EVMU_IRQ_PRIORITY_LOW; --p) {
-            const EVMU_IRQ irq = EvmuPic__selectAtPriority_(pSelf, (EVMU_IRQ_PRIORITY)p, pending);
-            if(irq != EVMU_IRQ_COUNT) return (EvmuIrqSelection){ irq, (EVMU_IRQ_PRIORITY)p };
-        }
-        for(int p = EVMU_IRQ_PRIORITY_HIGH; p >= pSelf_->prevIntPriority; --p) {
-            const EVMU_IRQ irq = EvmuPic__selectAtPriority_(pSelf, (EVMU_IRQ_PRIORITY)p, pending);
-            if(irq != EVMU_IRQ_COUNT) return (EvmuIrqSelection){ irq, (EVMU_IRQ_PRIORITY)p };
-        }
-    } else {
-        for(int p = EVMU_IRQ_PRIORITY_HIGHEST; p >= EVMU_IRQ_PRIORITY_LOW; --p) {
-            if(pSelf_->intStack[p]) break;
-            const EVMU_IRQ irq = EvmuPic__selectAtPriority_(pSelf, (EVMU_IRQ_PRIORITY)p, pending);
-            if(irq != EVMU_IRQ_COUNT) return (EvmuIrqSelection){ irq, (EVMU_IRQ_PRIORITY)p };
-        }
+    // Probe 0086: once the outermost handler returns, normal IRQs
+    // compete by their current priority again. An active handler
+    // still permits only interrupts above its own priority.
+    const int topPriority = EvmuPic_irqsActive(pSelf) ?
+                            EVMU_IRQ_PRIORITY_HIGHEST : EVMU_IRQ_PRIORITY_HIGH;
+    for(int p = topPriority; p >= EVMU_IRQ_PRIORITY_LOW; --p) {
+        if(pSelf_->intStack[p]) break;
+        const EVMU_IRQ irq = EvmuPic__selectAtPriority_(pSelf, (EVMU_IRQ_PRIORITY)p, pending);
+        if(irq != EVMU_IRQ_COUNT) return (EvmuIrqSelection){ irq, (EVMU_IRQ_PRIORITY)p };
     }
     return none;
 }

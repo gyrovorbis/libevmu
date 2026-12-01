@@ -85,9 +85,10 @@ the tested instruction.
 
 \subsection lower_priority_after_reti Lower-priority request after RETI
 
-When a lower-priority timer interrupt was already pending before a
-higher-priority handler executed `RETI`, the VMU executed exactly one
-resumed foreground instruction before taking the lower-priority interrupt.
+When the higher-priority timer handler acknowledged its own source
+before `RETI` and a lower-priority timer interrupt was already pending,
+the VMU executed exactly one resumed foreground instruction before
+taking the lower-priority interrupt.
 The low handler saw the foreground marker and the return PC immediately
 after that instruction. It entered at the same stack depth as the high
 handler, after the high handler had returned.
@@ -98,6 +99,26 @@ for both a one-cycle `INC` and a two-cycle `MOV` as the first foreground
 instruction. At the shortest timer delay, the low overflow flag was
 still clear at the pre-return sample and two foreground instructions ran
 before low-priority delivery. [Sega VMU Hardware Manual, VMD-151](https://dmitry.gr/images/VMU.pdf#page=319)
+
+\subsection pending_timer_arbitration_after_reti Pending timer arbitration after RETI
+
+Timing probe 0086 held both the Timer 0H and Timer 1L requests pending
+across the higher-priority handler's `RETI`. Both counters were stopped
+with their naturally latched overflow flags and local interrupt enables
+still set (`T0CNT = 2E`, `T1CNT = 03`). The priority assignment stayed
+fixed throughout each case.
+
+After the return, the VMU executed one foreground `INC` and entered the
+high-priority handler. That handler acknowledged its source and executed
+`RETI`. After the next foreground `INC`, the low-priority handler
+entered. The saved PCs advanced by one foreground instruction at each
+entry, and both entries had SP `83`, the foreground interrupt stack
+depth in this probe. Four standalone VMUs reproduced this order with
+either timer assigned high priority.
+
+The controls agreed with the same rule. Holding a single request
+delivered that source after one foreground instruction. Clearing both
+overflow flags left the foreground running.
 
 */
 
@@ -450,7 +471,8 @@ RET     |10100000|2
 
 \subsection reti RETI
 Returns from an interrupt, popping the PC from the stack, with the upper byte being popped first, followed by the lower byte. No PSW flags are modified.
-See \ref lower_priority_after_reti for the timing of a pending lower-priority request.
+See \ref lower_priority_after_reti for the timing of a pending lower-priority
+request and \ref pending_timer_arbitration_after_reti for simultaneous requests.
 Mnemonic|Encoding|Cycles
 --------|--------|------
 RETI    |10110000|2
