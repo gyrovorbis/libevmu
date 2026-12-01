@@ -119,7 +119,6 @@ GblBool EvmuPic__retiInstruction(EvmuPic_* pSelf_) {
     pSelf_->processThisInstr = 0;
     for(int p = EVMU_IRQ_PRIORITY_HIGHEST; p >= EVMU_IRQ_PRIORITY_LOW; --p) {
         if(pSelf_->intStack[p]) {
-            pSelf_->prevIntPriority = p;
             pSelf_->intStack[p] = 0;
             return 1;
         }
@@ -137,9 +136,9 @@ static EvmuIrqMask EvmuPic__pendingIrqs_(const EvmuPic_* pSelf_) {
     const EvmuWord t1High = EVMU_SFR_T1CNT_T1HOVF_MASK | EVMU_SFR_T1CNT_T1HIE_MASK;
     EvmuIrqMask pending = pSelf_->intReq;
 
-    // VMU experiments 0080 and 0081: T0H and T1 remain pending while the
-    // overflow flag and its local enable are set. Taking the vector does
-    // not acknowledge either Timer 1 source.
+    // T0H and T1 requests stay pending while their overflow flag and
+    // local enable are set. Each source on the shared Timer 1 vector
+    // is acknowledged by clearing its own flag.
     if((t0cnt & t0High) == t0High)
         pending |= 1u << EVMU_IRQ_T0H;
     if((t1cnt & t1Low) == t1Low || (t1cnt & t1High) == t1High)
@@ -166,21 +165,14 @@ EvmuIrqSelection EvmuPic__selectIrq(EvmuPic* pSelf) {
     if(!pending)
         return none;
 
-    if(!EvmuPic_irqsActive(pSelf)) {
-        for(int p = pSelf_->prevIntPriority - 1; p >= EVMU_IRQ_PRIORITY_LOW; --p) {
-            const EVMU_IRQ irq = EvmuPic__selectAtPriority_(pSelf, (EVMU_IRQ_PRIORITY)p, pending);
-            if(irq != EVMU_IRQ_COUNT) return (EvmuIrqSelection){ irq, (EVMU_IRQ_PRIORITY)p };
-        }
-        for(int p = EVMU_IRQ_PRIORITY_HIGH; p >= pSelf_->prevIntPriority; --p) {
-            const EVMU_IRQ irq = EvmuPic__selectAtPriority_(pSelf, (EVMU_IRQ_PRIORITY)p, pending);
-            if(irq != EVMU_IRQ_COUNT) return (EvmuIrqSelection){ irq, (EVMU_IRQ_PRIORITY)p };
-        }
-    } else {
-        for(int p = EVMU_IRQ_PRIORITY_HIGHEST; p >= EVMU_IRQ_PRIORITY_LOW; --p) {
-            if(pSelf_->intStack[p]) break;
-            const EVMU_IRQ irq = EvmuPic__selectAtPriority_(pSelf, (EVMU_IRQ_PRIORITY)p, pending);
-            if(irq != EVMU_IRQ_COUNT) return (EvmuIrqSelection){ irq, (EVMU_IRQ_PRIORITY)p };
-        }
+    // With no active handler, check normal priorities from high to low.
+    // Only a higher-priority request can preempt an active handler.
+    const int topPriority = EvmuPic_irqsActive(pSelf) ?
+                            EVMU_IRQ_PRIORITY_HIGHEST : EVMU_IRQ_PRIORITY_HIGH;
+    for(int p = topPriority; p >= EVMU_IRQ_PRIORITY_LOW; --p) {
+        if(pSelf_->intStack[p]) break;
+        const EVMU_IRQ irq = EvmuPic__selectAtPriority_(pSelf, (EVMU_IRQ_PRIORITY)p, pending);
+        if(irq != EVMU_IRQ_COUNT) return (EvmuIrqSelection){ irq, (EVMU_IRQ_PRIORITY)p };
     }
     return none;
 }

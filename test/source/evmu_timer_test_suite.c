@@ -34,7 +34,7 @@ static void stepTimers_(EvmuDevice* pDevice, unsigned cycles) {
 }
 
 GBL_TEST_CASE(timer1LongModeClockRates) {
-    // Physical experiment 0082 sampled T1L four machine cycles apart.
+    // Sample T1L four machine cycles apart in both clock modes.
     const struct {
         EvmuWord control;
         EvmuWord first;
@@ -62,8 +62,8 @@ GBL_TEST_CASE(timer1LongModeClockRates) {
 }
 
 GBL_TEST_CASE(timer1LongModeRunningReload) {
-    // Physical experiment 0082, runs 01-05, observed FE, FF, and 73 in
-    // both clock modes after the active reload write and two low wraps.
+    // In either clock mode, T1H advances once per low wrap and takes
+    // the new reload value when the high count overflows.
     const EvmuWord controls[] = { 0xe0, 0x60 };
     const EvmuWord lowOverflow = EVMU_SFR_T1CNT_T1LOVF_MASK;
     const EvmuWord bothOverflow = lowOverflow | EVMU_SFR_T1CNT_T1HOVF_MASK;

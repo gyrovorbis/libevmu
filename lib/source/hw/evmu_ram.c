@@ -209,7 +209,7 @@ EVMU_EXPORT EVMU_RESULT EvmuRam_writeData(EvmuRam* pSelf, EvmuAddress addr, Evmu
     case 0x169:
     case 0x16a:
     case 0x16b: {
-        // Experiment 0101 observed one protected bit in each of RR0–RR3.
+        // Writes preserve one protected bit in each of RR0–RR3.
         static const EvmuWord protectedBits[] = { 0x04, 0x01, 0x01, 0x08 };
         const EvmuWord mask = protectedBits[addr - 0x168];
         val = (val & ~mask) | (pSelf_->sfr[EVMU_SFR_OFFSET(addr)] & mask);

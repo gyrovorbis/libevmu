@@ -59,45 +59,39 @@
 
 \section interrupt_entry_timing Interrupt acceptance and entry timing
 
-An interrupt request can be selected before the current instruction finishes.
-The CPU saves the PC for the next instruction after completing the current one.
-\ref reti "RETI" blocks acceptance while it executes. Sega also documents
-acceptance restrictions on certain register writes and flash writes
-([VMU Hardware Manual, VMD-145](https://dmitry.gr/images/VMU.pdf#page=313)).
+An interrupt request can be accepted before the current instruction finishes.
+The CPU completes that instruction and saves the address of the next
+instruction before entering the handler.
 
-A probe on four standalone VMUs tested this with Timer 0 in internal 16-bit
-mode. The timer started at `FFC0`, with prescaler reload `FF` and only the high
-overflow interrupt enabled. Each run swept the number of one-cycle NOPs before
-the tested instruction.
+In Timer 0's internal 16-bit mode, clearing the high overflow flag can
+prevent a T0H interrupt if the request has yet to be accepted. An accepted
+T0H interrupt can enter with the high overflow flag already clear.
+Clearing the low overflow flag leaves a pending T0H request eligible
+when the T0L interrupt is disabled.
 
-- At one delay only clearing the high overflow flag suppressed the IRQ.
-  Clearing a RAM bit or the low overflow flag in the same control register
-  still allowed delivery. One NOP later, the IRQ entered after the high flag
-  clear and the handler read `T0CNT = E6`, with the high flag already clear.
-- Inside a low-priority Timer 1 handler, a high-priority T0H request nested
-  after a two-cycle branch at two consecutive delays. Replacing the branch
-  with a two-cycle `RETI` moved delivery to the foreground at those same
-  delays. At the next delay both forms could be preempted before they ran.
-- The first instruction at vector `0023` read live `T0L`. For the two
-  consecutive delays above it read `04` and `05` when nested, and `06` and
-  `07` after `RETI`. These samples include time up to the vector's register
-  read. They leave the exact internal acceptance cycle open.
+\ref reti "RETI" blocks acceptance while it executes. A higher-priority
+timer interrupt can preempt a lower-priority handler before its `RETI`
+begins. A request that becomes eligible during `RETI` waits for the
+return. Sega also documents acceptance restrictions on certain register
+writes and flash writes.
+[VMU Hardware Manual, VMD-145](https://dmitry.gr/images/VMU.pdf#page=313)
 
 \subsection lower_priority_after_reti Lower-priority request after RETI
 
-When a lower-priority timer interrupt was already pending before a
-higher-priority handler executed `RETI`, the VMU executed exactly one
-resumed foreground instruction before taking the lower-priority interrupt.
-The low handler saw the foreground marker and the return PC immediately
-after that instruction. It entered at the same stack depth as the high
-handler, after the high handler had returned.
+When a high-priority timer handler returns with only a lower-priority
+timer request pending, the VMU completes one resumed instruction before
+entering the lower-priority handler. This holds for both one- and
+two-cycle resumed instructions.
+[Sega VMU Hardware Manual, VMD-151](https://dmitry.gr/images/VMU.pdf#page=319)
 
-Four standalone VMUs reproduced this in timing probe 0085, with Timer 0H
-and Timer 1L each serving as the higher-priority source. The result held
-for both a one-cycle `INC` and a two-cycle `MOV` as the first foreground
-instruction. At the shortest timer delay, the low overflow flag was
-still clear at the pre-return sample and two foreground instructions ran
-before low-priority delivery. [Sega VMU Hardware Manual, VMD-151](https://dmitry.gr/images/VMU.pdf#page=319)
+\subsection pending_timer_arbitration_after_reti Pending timer arbitration after RETI
+
+If both T0H and T1L are pending at the high-priority handler's `RETI`,
+the VMU completes one foreground instruction before servicing the
+high-priority source. If that handler acknowledges its own request and
+the low-priority request remains pending, the VMU completes one more
+foreground instruction after the next `RETI` before servicing the
+low-priority source.
 
 */
 
@@ -454,7 +448,8 @@ RET     |10100000|2
 
 \subsection reti RETI
 Returns from an interrupt, popping the PC from the stack, with the upper byte being popped first, followed by the lower byte. No PSW flags are modified.
-See \ref lower_priority_after_reti for the timing of a pending lower-priority request.
+See \ref lower_priority_after_reti for the timing of a pending lower-priority
+request and \ref pending_timer_arbitration_after_reti for simultaneous requests.
 Mnemonic|Encoding|Cycles
 --------|--------|------
 RETI    |10110000|2

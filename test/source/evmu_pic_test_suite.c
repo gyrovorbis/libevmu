@@ -42,8 +42,7 @@ static GblBool waitForFlags_(EvmuDevice* pDevice, EvmuAddress addr, EvmuWord fla
 }
 
 static GblBool pollInterrupt_(EvmuPic* pPic) {
-    // Permit the existing post-RETI acceptance delay. The hardware rows
-    // establish delivery and vector order independently of exact latency.
+    // Poll again if the first update consumes the post-RETI acceptance delay.
     return EvmuPic_update(pPic) || EvmuPic_update(pPic);
 }
 
@@ -58,8 +57,8 @@ GBL_TEST_CASE(timer0HighInterruptMasks) {
     const EvmuWord running = EVMU_SFR_T0CNT_P0LONG_MASK |
                              EVMU_SFR_T0CNT_P0LRUN_MASK |
                              EVMU_SFR_T0CNT_P0HRUN_MASK;
-    // Physical VMU experiment 0080 cases 01–07. Overflow a 16-bit
-    // counter from FFFC while one or both interrupt gates are closed.
+    // Overflow the 16-bit counter while the master or local gate is closed.
+    // Vary whether the flag is cleared before unmasking.
     const struct {
         EvmuWord initialMaster;
         EvmuWord initialLocal;
@@ -122,8 +121,7 @@ GBL_TEST_CASE(timerInterruptArbitration) {
     const EvmuWord t0High = EVMU_SFR_IP_T0H_MASK;
     const EvmuWord t1High = EVMU_SFR_IP_T1_MASK;
     const EvmuWord priorities[] = { 0, t0High, t1High, t0High | t1High };
-    // Physical VMU experiment 0081 cases 0–7. The pre-gate controls were
-    // EE and 43, respectively. The first source to set its flag varied.
+    // Set both flags with IE7 clear, varying which timer overflows first.
     const EvmuAddress addresses[] = { EVMU_ADDRESS_SFR_T0CNT, EVMU_ADDRESS_SFR_T1CNT };
     const EvmuWord running[] = { 0xe4, 0x41 };
     const EvmuWord flags[] = { EVMU_SFR_T0CNT_P0HOVF_MASK, EVMU_SFR_T1CNT_T1LOVF_MASK };
@@ -166,10 +164,8 @@ GBL_TEST_CASE(timer1SharedVectorReentry) {
     const EvmuWord flags = EVMU_SFR_T1CNT_T1LOVF_MASK | EVMU_SFR_T1CNT_T1HOVF_MASK;
     const EvmuWord firstFlag[] = { EVMU_SFR_T1CNT_T1LOVF_MASK, EVMU_SFR_T1CNT_T1HOVF_MASK };
 
-    // Physical VMU experiment 0081 cases 14–15. Natural overflows leave
-    // both flags pending, then both counters stop. The hardware reads
-    // 0F -> 0D -> 05 when acknowledging low first, or 0F -> 07 -> 05
-    // when acknowledging high first.
+    // Stop both counters with their flags set. Acknowledging either
+    // source leaves the other pending on the shared vector.
     for(size_t i = 0; i < sizeof(firstFlag) / sizeof(firstFlag[0]); ++i) {
         resetInterruptProbe_(pDevice);
         EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_T1LR, 0x80);
@@ -207,8 +203,8 @@ GBL_TEST_CASE(timer0InterruptEntryMatchesHardware) {
     const EvmuAddress foreground = 0x0400;
     const EvmuAddress vector = EVMU_ISR_ADDR_T0H;
 
-    // Sega VMU timing probe 0084, four units. Keep the timer seed,
-    // durations and vector read, and relocate the observed return PCs.
+    // Vary T0H overflow timing around flag clears and RETI. Check the
+    // saved PC, stack depth, and live T0L at the vector.
     enum { RAM_CLEAR, HIGH_CLEAR, LOW_CLEAR, RETURN, BRANCH_THEN_RETURN };
     const struct {
         unsigned arm, nops;
@@ -328,7 +324,8 @@ GBL_TEST_CASE(lowerPriorityTimerResumesAfterReti) {
           EVMU_ADDRESS_SFR_T1LR, EVMU_ADDRESS_SFR_T1HR,
           0x41, EVMU_SFR_IP_T1_MASK, EVMU_SFR_T1CNT_T1LOVF_MASK },
     };
-    // Timing probe 0085, build 520484bc. All 24 rows matched on four VMUs.
+    // Vary the delay so the low overflow can occur on either side of the
+    // high handler's final flag read.
     const struct {
         unsigned nops;
         GblBool pendingBeforeReturn;
@@ -408,8 +405,98 @@ GBL_TEST_CASE(lowerPriorityTimerResumesAfterReti) {
     GBL_TEST_CASE_END;
 }
 
+GBL_TEST_CASE(pendingTimersUsePriorityAfterReti) {
+    EvmuDevice* pDevice = pFixture->pDevice;
+    EvmuCpu* pCpu = pDevice->pCpu;
+    EvmuRam* pRam = pDevice->pRam;
+    enum { MARKER = 0x32 };
+    const EvmuWord foreground[] = {
+        EVMU_OPCODE_INC, MARKER,
+        EVMU_OPCODE_INC, MARKER,
+        EVMU_OPCODE_INC, MARKER,
+        EVMU_OPCODE_INC, MARKER,
+    };
+    // Use stopped timers so the flag state at RETI determines which
+    // requests can be serviced after the foreground resumes.
+    const struct {
+        EvmuAddress vector, control, outerPc;
+        EvmuWord priority, stopped, flag, outerMarker;
+    } timers[] = {
+        { EVMU_ISR_ADDR_T0H, EVMU_ADDRESS_SFR_T0CNT, 0x08a0,
+          EVMU_SFR_IP_T0H_MASK, 0x26, EVMU_SFR_T0CNT_P0HOVF_MASK, 0x40 },
+        { EVMU_ISR_ADDR_T1, EVMU_ADDRESS_SFR_T1CNT, 0x089c,
+          EVMU_SFR_IP_T1_MASK, 0x01, EVMU_SFR_T1CNT_T1LOVF_MASK, 0x3e },
+    };
+
+    for(unsigned high = 0; high < GBL_COUNT_OF(timers); ++high) {
+        const EvmuAddress start = timers[high].outerPc - 2;
+        for(unsigned pending = 0; pending < 4; ++pending) {
+            resetInterruptProbe_(pDevice);
+            GBL_TEST_CALL(EvmuRam_setProgramSrc(pRam, EVMU_PROGRAM_SRC_FLASH_BANK_0));
+            GBL_TEST_CALL(EvmuRam_writeProgram(pRam, EVMU_ISR_ADDR_T0H, EVMU_OPCODE_RETI));
+            GBL_TEST_CALL(EvmuRam_writeProgram(pRam, EVMU_ISR_ADDR_T1, EVMU_OPCODE_RETI));
+            for(size_t i = 0; i < GBL_COUNT_OF(foreground); ++i)
+                GBL_TEST_CALL(EvmuRam_writeProgram(pRam, start + i, foreground[i]));
+
+            EvmuCpu_setPc(pCpu, start);
+            EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_PSW, 0);
+            EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_SP, 0x81);
+            EvmuRam_writeData(pRam, MARKER, timers[high].outerMarker - 1);
+            EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_IP, timers[high].priority);
+            EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_IE, EVMU_SFR_IE_IE7_MASK);
+            EvmuRam_writeData(pRam, timers[high].control, timers[high].stopped | timers[high].flag);
+
+            GBL_TEST_CALL(EvmuIBehavior_update(EVMU_IBEHAVIOR(pDevice), 1));
+            GBL_TEST_COMPARE(EvmuCpu_pc(pCpu), timers[high].vector);
+            GBL_TEST_COMPARE(EvmuRam_readData(pRam, EVMU_ADDRESS_SFR_SP), 0x83);
+
+            // Emulate the outer handler's final timer state. Bit 0 of the
+            // case mask holds the high source, and bit 1 holds the low.
+            for(unsigned rank = 0; rank < GBL_COUNT_OF(timers); ++rank) {
+                const unsigned timer = high ^ rank;
+                const EvmuWord flag = pending & (1u << rank) ? timers[timer].flag : 0;
+                EvmuRam_writeData(pRam, timers[timer].control, timers[timer].stopped | flag);
+            }
+
+            EvmuAddress resumePc = timers[high].outerPc;
+            EvmuWord marker = timers[high].outerMarker;
+            for(unsigned rank = 0; rank < GBL_COUNT_OF(timers); ++rank) {
+                if(!(pending & (1u << rank))) continue;
+                const unsigned timer = high ^ rank;
+
+                GBL_TEST_CALL(EvmuIBehavior_update(EVMU_IBEHAVIOR(pDevice), 1)); // RETI
+                GBL_TEST_COMPARE(EvmuCpu_pc(pCpu), resumePc);
+                GBL_TEST_COMPARE(EvmuRam_readData(pRam, EVMU_ADDRESS_SFR_SP), 0x81);
+                GBL_TEST_COMPARE(EvmuRam_readData(pRam, MARKER), marker);
+
+                GBL_TEST_CALL(EvmuIBehavior_update(EVMU_IBEHAVIOR(pDevice), 1)); // INC
+                resumePc += 2;
+                ++marker;
+                GBL_TEST_COMPARE(EvmuCpu_pc(pCpu), timers[timer].vector);
+                GBL_TEST_COMPARE(EvmuRam_readData(pRam, EVMU_ADDRESS_SFR_SP), 0x83);
+                GBL_TEST_COMPARE(EvmuRam_readData(pRam, MARKER), marker);
+                const EvmuAddress savedPc = EvmuRam_readData(pRam, 0x82) |
+                                            (EvmuRam_readData(pRam, 0x83) << 8);
+                GBL_TEST_COMPARE(savedPc, resumePc);
+                EvmuRam_writeData(pRam, timers[timer].control, 0);
+            }
+
+            // With both flags clear, the return and next INC stay in the foreground.
+            GBL_TEST_CALL(EvmuIBehavior_update(EVMU_IBEHAVIOR(pDevice), 1));
+            GBL_TEST_COMPARE(EvmuCpu_pc(pCpu), resumePc);
+            GBL_TEST_CALL(EvmuIBehavior_update(EVMU_IBEHAVIOR(pDevice), 1));
+            GBL_TEST_COMPARE(EvmuCpu_pc(pCpu), resumePc + 2);
+            GBL_TEST_COMPARE(EvmuRam_readData(pRam, EVMU_ADDRESS_SFR_SP), 0x81);
+            GBL_TEST_COMPARE(EvmuRam_readData(pRam, MARKER), marker + 1);
+        }
+    }
+
+    GBL_TEST_CASE_END;
+}
+
 GBL_TEST_REGISTER(timer0HighInterruptMasks,
                   timerInterruptArbitration,
                   timer1SharedVectorReentry,
                   timer0InterruptEntryMatchesHardware,
-                  lowerPriorityTimerResumesAfterReti);
+                  lowerPriorityTimerResumesAfterReti,
+                  pendingTimersUsePriorityAfterReti);

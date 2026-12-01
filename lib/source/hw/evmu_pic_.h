@@ -26,7 +26,6 @@ GBL_DECLARE_STRUCT(EvmuPic_) {
     EvmuIrqMask       intReq;
     uint16_t          intStack[EVMU_IRQ_PRIORITY_COUNT];
     GblBool           processThisInstr;
-    uint8_t           prevIntPriority;
 };
 
 typedef struct EvmuIrqSelection {
