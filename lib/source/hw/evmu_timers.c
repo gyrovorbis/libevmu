@@ -311,8 +311,11 @@ static void EvmuTimers_updateTimer1_(EvmuTimers* pSelf, unsigned cycles) {
     const EvmuWord reloadHigh = pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T1HR)];
     EvmuTimer* pCounter = &pSelf_->timer1.base;
 
-    if(longMode && lowRunning) {
-        // VMD-87 uses T1HRUN to select the clock period in long mode.
+    if(longMode) {
+        // T1LRUN gates both halves. T1HRUN selects the clock rate.
+        if(!lowRunning)
+            return;
+
         const unsigned ticks = highRunning? cycles : cycles * 2u;
         unsigned lowOverflowCount;
         const unsigned highOverflowCount =

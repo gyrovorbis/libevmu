@@ -864,7 +864,7 @@ The 16-bit reload timer uses T0HIE and vector 0x0023.</p>
 |T1HRUN|T1LRUN|T1LONG|ELDT1C|T1HOVF|T1HIE|T1LOVF|T1LIE|
 
 <p><b>T1HRUN (bit 7): Timer 1 High Count Control</b><br>
-When in 8-bit mode, setting this flag to 1 starts the T1H counter by supplying the clock to it. Resetting it to 0 stops counting and reloads T1H with T1HR. When in 16-bit mode, clearing (0) this bit will cause the timer to be clocked at twice the clock rate.</p>
+When in 8-bit mode, setting this flag to 1 starts the T1H counter by supplying the clock to it. Resetting it to 0 stops counting and reloads T1H with T1HR. In 16-bit mode, this bit selects the counting rate while T1LRUN is set. A value of 1 selects one count per machine cycle and 0 selects two. Clearing T1LRUN stops both halves at either rate.</p>
 
 <p><b>T1LRUN (bit 6): Timer 1 Low Count Control</b><br>
 When in 8-bit mode, setting this flag to 1 starts the T1L counter by supplying the clock to it. Resetting it to 0 stops counting and reloads T1L with T1LR. When in 16-bit mode, clearing (0) this bit disables both timer halves and causes both counters to reload from their respective T1xR registers.</p>

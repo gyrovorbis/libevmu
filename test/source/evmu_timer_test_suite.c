@@ -106,5 +106,47 @@ GBL_TEST_CASE(timer1LongModeRunningReload) {
     GBL_TEST_CASE_END;
 }
 
+GBL_TEST_CASE(timer1LongModeLowRunGate) {
+    const EvmuWord controls[] = { 0xe0, 0x60 };
+    const EvmuWord lowRun = EVMU_SFR_T1CNT_T1LRUN_MASK;
+    const EvmuWord lowOverflow = EVMU_SFR_T1CNT_T1LOVF_MASK;
+
+    for(size_t i = 0; i < GBL_COUNT_OF(controls); ++i) {
+        const EvmuWord control = controls[i];
+        const EvmuWord stopped = control & ~lowRun;
+        const unsigned period = (control & EVMU_SFR_T1CNT_T1HRUN_MASK)? 32u : 16u;
+
+        EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_T1CNT, 0);
+        EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_T1LR, 0xe0);
+        EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_T1HR, 0xfe);
+        EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_T1CNT, control);
+        stepTimers_(pFixture->pDevice, period + 1);
+        GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, EVMU_ADDRESS_SFR_T1H), 0xff);
+        GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, EVMU_ADDRESS_SFR_T1CNT), control | lowOverflow);
+
+        EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_T1CNT, stopped | lowOverflow);
+        stepTimers_(pFixture->pDevice, 18);
+        GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, EVMU_ADDRESS_SFR_T1L), 0xe0);
+        GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, EVMU_ADDRESS_SFR_T1H), 0xfe);
+        GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, EVMU_ADDRESS_SFR_T1CNT), stopped | lowOverflow);
+
+        EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_T1CNT, control | lowOverflow);
+        stepTimers_(pFixture->pDevice, period + 1);
+        GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, EVMU_ADDRESS_SFR_T1H), 0xff);
+        GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, EVMU_ADDRESS_SFR_T1CNT), control | lowOverflow);
+    }
+
+    // Bit 7 still starts the independent high counter in split mode.
+    EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_T1CNT, 0);
+    EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_T1CNT, 0x80);
+    stepTimers_(pFixture->pDevice, 4);
+    GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, EVMU_ADDRESS_SFR_T1L), 0xe0);
+    GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, EVMU_ADDRESS_SFR_T1H), 0xff);
+    GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, EVMU_ADDRESS_SFR_T1CNT), 0x88);
+
+    GBL_TEST_CASE_END;
+}
+
 GBL_TEST_REGISTER(timer1LongModeClockRates,
-                  timer1LongModeRunningReload);
+                  timer1LongModeRunningReload,
+                  timer1LongModeLowRunGate);

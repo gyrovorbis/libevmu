@@ -163,8 +163,9 @@ EVMU_EXPORT EvmuWord EvmuRam_viewData(const EvmuRam* pSelf, EvmuAddress address)
 }
 
 static GblBool timer1HighRunning_(EvmuWord control) {
-    const EvmuWord longRun = EVMU_SFR_T1CNT_T1LONG_MASK | EVMU_SFR_T1CNT_T1LRUN_MASK;
-    return (control & EVMU_SFR_T1CNT_T1HRUN_MASK) || (control & longRun) == longRun;
+    if(control & EVMU_SFR_T1CNT_T1LONG_MASK)
+        return (control & EVMU_SFR_T1CNT_T1LRUN_MASK) != 0;
+    return (control & EVMU_SFR_T1CNT_T1HRUN_MASK) != 0;
 }
 
 EVMU_EXPORT EVMU_RESULT EvmuRam_writeData(EvmuRam* pSelf, EvmuAddress addr, EvmuWord val) {
