@@ -147,6 +147,48 @@ GBL_TEST_CASE(timer1LongModeLowRunGate) {
     GBL_TEST_CASE_END;
 }
 
-GBL_TEST_REGISTER(timer1LongModeClockRates,
+GBL_TEST_CASE(timer0LongModeRunGates) {
+    const struct {
+        EvmuWord control;
+        EvmuWord highSeed;
+        EvmuWord low;
+        EvmuWord high;
+        EvmuWord flags;
+    } cases[] = {
+        { 0x20, 0xff, 0xfc, 0xff, 0 },
+        { 0xa0, 0x52, 0xfc, 0x52, 0 },
+        { 0xa0, 0xff, 0xfc, 0xff, 0 },
+        { 0x60, 0x52, 0x00, 0x52, 0 },
+        { 0x60, 0xff, 0xfc, 0xff, EVMU_SFR_T0CNT_T0LOVF_MASK },
+        { 0xe0, 0x52, 0x00, 0x53, 0 },
+        { 0xe0, 0xff, 0xfc, 0xff, EVMU_SFR_T0CNT_T0LOVF_MASK | EVMU_SFR_T0CNT_P0HOVF_MASK },
+    };
+
+    for(size_t i = 0; i < GBL_COUNT_OF(cases); ++i) {
+        EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_T0CNT, 0);
+        EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_T0PRR, 0xff);
+        EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_T0LR, 0xfc);
+        EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_T0HR, cases[i].highSeed);
+        EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_T0CNT, cases[i].control);
+
+        // Sample one divider tick before and after the first low wrap.
+        stepTimers_(pFixture->pDevice, 4);
+        const EvmuWord before = cases[i].control & EVMU_SFR_T0CNT_P0LRUN_MASK ? 0xff : 0xfc;
+        GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, EVMU_ADDRESS_SFR_T0L), before);
+        GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, EVMU_ADDRESS_SFR_T0H), cases[i].highSeed);
+        GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, EVMU_ADDRESS_SFR_T0CNT), cases[i].control);
+
+        stepTimers_(pFixture->pDevice, 1);
+        GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, EVMU_ADDRESS_SFR_T0L), cases[i].low);
+        GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, EVMU_ADDRESS_SFR_T0H), cases[i].high);
+        GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, EVMU_ADDRESS_SFR_T0CNT),
+                         cases[i].control | cases[i].flags);
+    }
+
+    GBL_TEST_CASE_END;
+}
+
+GBL_TEST_REGISTER(timer0LongModeRunGates,
+                  timer1LongModeClockRates,
                   timer1LongModeRunningReload,
                   timer1LongModeLowRunGate);

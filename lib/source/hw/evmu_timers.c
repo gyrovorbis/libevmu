@@ -235,64 +235,52 @@ static void EvmuTimers_updateBaseTimer_(EvmuTimers* pSelf, unsigned cycles) {
 }
 
 static void EvmuTimers_updateTimer0_(EvmuTimers* pSelf, unsigned cycles) {
-    EvmuTimers_* pSelf_  = EVMU_TIMERS_(pSelf);
+    EvmuTimers_* pSelf_ = EVMU_TIMERS_(pSelf);
     EvmuRam_* pRam = pSelf_->pRam;
-    EvmuDevice*  pDevice = EvmuPeripheral_device(EVMU_PERIPHERAL(pSelf));
+    EvmuDevice* pDevice = EvmuPeripheral_device(EVMU_PERIPHERAL(pSelf));
+    EvmuWord* pControl = &pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T0CNT)];
+    const GblBool lowRunning = (*pControl & EVMU_SFR_T0CNT_P0LRUN_MASK) != 0;
+    const GblBool highRunning = (*pControl & EVMU_SFR_T0CNT_P0HRUN_MASK) != 0;
+    const EvmuWord reloadLow = pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T0LR)];
+    const EvmuWord reloadHigh = pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T0HR)];
+    EvmuTimer0* pTimer = &pSelf_->timer0;
 
-    /* Timer 0 */
-    //T0H overflow or interrupts enabled
-       // if(sfr[0x10] & 0xc0) {
-    if(pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T0CNT)]&(EVMU_SFR_T0CNT_P0HRUN_MASK|EVMU_SFR_T0CNT_P0LRUN_MASK)) {
-        int c0=0;
-        const unsigned gatedCycles =
-            consumeStartDelay_(&pSelf_->timer0.startDelayCycles,
-                               cycles);
+    if(!lowRunning && !highRunning)
+        return;
 
-        //find out how many times greater t0base is than t0scale
-        if((pSelf_->timer0.tbase += (int)gatedCycles) >= pSelf_->timer0.tscale)
-            do c0++;
-            while((pSelf_->timer0.tbase -= pSelf_->timer0.tscale) >= pSelf_->timer0.tscale);
+    const unsigned gatedCycles = consumeStartDelay_(&pTimer->startDelayCycles, cycles);
+    const uint64_t phase = pTimer->tbase + (uint64_t)gatedCycles;
+    const unsigned ticks = (unsigned)(phase / pTimer->tscale);
+    pTimer->tbase = (int)(phase % pTimer->tscale);
+    if(!ticks)
+        return;
 
-    //c0*= 4;
-            //only update if t0base > t0scale
-        if(c0)  {
-            //16-bit counter and both T0L and T0H are in run state
-            if((pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T0CNT)]&(EVMU_SFR_T0CNT_P0LONG_MASK|EVMU_SFR_T0CNT_P0LRUN_MASK|EVMU_SFR_T0CNT_P0HRUN_MASK))
-                    == (EVMU_SFR_T0CNT_P0LONG_MASK|EVMU_SFR_T0CNT_P0LRUN_MASK|EVMU_SFR_T0CNT_P0HRUN_MASK))
-            {
-                if(advanceReloadCounter16(&pSelf_->timer0.base,
-                                           (unsigned)c0,
-                                           pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T0LR)],
-                                           pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T0HR)]))
-                {
-                    //set overflow flags for both T0L and T0H
-                    pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T0CNT)] |= EVMU_SFR_T0CNT_P0HOVF_MASK|EVMU_SFR_T0CNT_T0LOVF_MASK;
-                }
-            } else {
-                //Update T0L as 8-bit
-                if(pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T0CNT)] & EVMU_SFR_T0CNT_P0LRUN_MASK) {
-                    if(advanceReloadCounter8(&pSelf_->timer0.base.tl,
-                                              (unsigned)c0,
-                                              pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T0LR)]))
-                    {
-                        pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T0CNT)] |= EVMU_SFR_T0CNT_T0LOVF_MASK;
-                        if(pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T0CNT)]&EVMU_SFR_T0CNT_T0LIE_MASK)
-                            EvmuPic_raiseIrq(pDevice->pPic, EVMU_IRQ_EXT_INT2_T0L);
-                    }
-                }
+    if(*pControl & EVMU_SFR_T0CNT_P0LONG_MASK) {
+        if(!lowRunning)
+            return;
 
-                //Update T0H as 8-bit
-                if(pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T0CNT)] & EVMU_SFR_T0CNT_P0HRUN_MASK) {
-                    if(advanceReloadCounter8(&pSelf_->timer0.base.th,
-                                              (unsigned)c0,
-                                              pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T0HR)]))
-                    {
-                        pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T0CNT)] |= EVMU_SFR_T0CNT_P0HOVF_MASK;
-                    }
-                }
-            }
+        if(highRunning) {
+            if(advanceReloadCounter16(&pTimer->base, ticks, reloadLow, reloadHigh))
+                *pControl |= EVMU_SFR_T0CNT_P0HOVF_MASK | EVMU_SFR_T0CNT_T0LOVF_MASK;
+            return;
+        }
+
+        // Carry into a stopped high half cannot advance it. The low byte
+        // reloads and sets its flag only if the held high count is FF.
+        if(pTimer->base.th != 0xff) {
+            pTimer->base.tl = (int)(((unsigned)pTimer->base.tl + ticks) & 0xffu);
+            return;
         }
     }
+
+    if(lowRunning && advanceReloadCounter8(&pTimer->base.tl, ticks, reloadLow)) {
+        *pControl |= EVMU_SFR_T0CNT_T0LOVF_MASK;
+        if(*pControl & EVMU_SFR_T0CNT_T0LIE_MASK)
+            EvmuPic_raiseIrq(pDevice->pPic, EVMU_IRQ_EXT_INT2_T0L);
+    }
+
+    if(highRunning && advanceReloadCounter8(&pTimer->base.th, ticks, reloadHigh))
+        *pControl |= EVMU_SFR_T0CNT_P0HOVF_MASK;
 }
 
 static void EvmuTimers_updateTimer1_(EvmuTimers* pSelf, unsigned cycles) {
