@@ -364,8 +364,48 @@ GBL_TEST_CASE(baseTimerEdgeSurvivesConcurrentFlagClear) {
     GBL_TEST_CASE_END;
 }
 
+GBL_TEST_CASE(timer0BitBranchSamplesBeforeFinalCycle) {
+    const struct {
+        EvmuWord opcode;
+        unsigned nextWhenClear;
+        unsigned nextWhenSet;
+    } cases[] = {
+        { EVMU_OPCODE_BP, 3, 4 },
+        { EVMU_OPCODE_BN, 4, 3 },
+    };
+    EvmuCpu* pCpu = pFixture->pDevice->pCpu;
+    const EvmuWord run = EVMU_SFR_T0CNT_P0LRUN_MASK;
+    const EvmuWord overflow = EVMU_SFR_T0CNT_T0LOVF_MASK;
+
+    EvmuRam_setProgramSrc(pFixture->pRam, EVMU_PROGRAM_SRC_FLASH_BANK_0);
+    EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_IE, 0);
+    for(size_t i = 0; i < GBL_COUNT_OF(cases); ++i) {
+        const EvmuWord bytes[] = { cases[i].opcode | 0x11, 0x10, 1 }; // T0CNT,1,+1
+        size_t length = sizeof(bytes);
+        GBL_CTX_VERIFY_CALL(EvmuFlash_writeBytes(pFixture->pDevice->pFlash, 0, bytes, &length));
+
+        for(unsigned wrapOnFirstCycle = 0; wrapOnFirstCycle < 2; ++wrapOnFirstCycle) {
+            EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_T0CNT, 0);
+            EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_T0PRR, 0xff);
+            EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_T0LR, 0xfe);
+            EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_T0CNT, run);
+            stepTimers_(pFixture->pDevice, 1 + wrapOnFirstCycle);
+            GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, EVMU_ADDRESS_SFR_T0CNT), run);
+
+            EvmuCpu_setPc(pCpu, 0);
+            GBL_CTX_VERIFY_CALL(EvmuIBehavior_update(EVMU_IBEHAVIOR(pCpu), 1));
+            GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, EVMU_ADDRESS_SFR_T0CNT), run | overflow);
+            GBL_TEST_COMPARE(EvmuCpu_pc(pCpu),
+                             wrapOnFirstCycle ? cases[i].nextWhenSet : cases[i].nextWhenClear);
+        }
+    }
+
+    GBL_TEST_CASE_END;
+}
+
 GBL_TEST_REGISTER(timer0LongModeRunGates,
                   timer0PrescalerRunsWhileStopped,
+                  timer0BitBranchSamplesBeforeFinalCycle,
                   baseTimerSharesTimer0Prescaler,
                   baseTimerReadSamplesAtInstructionStart,
                   baseTimerLivePeriodWriteDetectsFallingTap,
