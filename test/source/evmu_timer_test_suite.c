@@ -188,7 +188,68 @@ GBL_TEST_CASE(timer0LongModeRunGates) {
     GBL_TEST_CASE_END;
 }
 
+GBL_TEST_CASE(timer0PrescalerRunsWhileStopped) {
+    const EvmuWord restartSamples[][6] = {
+        { 0x30, 0x30, 0x30, 0x31, 0x31, 0x31 },
+        { 0x30, 0x30, 0x30, 0x31, 0x31, 0x31 },
+        { 0x30, 0x30, 0x31, 0x31, 0x31, 0x31 },
+        { 0x30, 0x30, 0x31, 0x31, 0x31, 0x31 },
+        { 0x30, 0x31, 0x31, 0x31, 0x31, 0x32 },
+        { 0x30, 0x31, 0x31, 0x31, 0x31, 0x32 },
+        { 0x31, 0x31, 0x31, 0x31, 0x32, 0x32 },
+        { 0x30, 0x30, 0x30, 0x30, 0x31, 0x31 },
+    };
+    const EvmuWord rewriteSamples[] = { 0x30, 0x30, 0x31, 0x31, 0x31, 0x31 };
+
+    for(unsigned rewrite = 0; rewrite < 2; ++rewrite) {
+        for(unsigned gap = 0; gap < GBL_COUNT_OF(restartSamples); ++gap) {
+            EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_T0CNT, 0);
+            EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_T0LR, 0x30);
+            EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_T0PRR, 0xf8);
+            stepTimers_(pFixture->pDevice, gap);
+            GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, EVMU_ADDRESS_SFR_T0L), 0x30);
+
+            if(rewrite) {
+                EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_T0PRR, 0xf8);
+                stepTimers_(pFixture->pDevice, 3);
+            }
+
+            EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_T0CNT, 0x40);
+            // Include the startup cycle before the first of the two-cycle reads.
+            stepTimers_(pFixture->pDevice, 1);
+            const EvmuWord* pExpected = rewrite ? rewriteSamples : restartSamples[gap];
+            for(unsigned sample = 0; sample < GBL_COUNT_OF(rewriteSamples); ++sample) {
+                stepTimers_(pFixture->pDevice, sample ? 2 : 1);
+                GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, EVMU_ADDRESS_SFR_T0L), pExpected[sample]);
+            }
+        }
+    }
+
+    GBL_TEST_CASE_END;
+}
+
+GBL_TEST_CASE(baseTimerSharesTimer0Prescaler) {
+    EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_T0CNT, 0);
+    EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_T0PRR, 0xfd);
+    EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_ISL, 0xf0);
+    EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_BTCR, 0);
+    EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_BTCR, EVMU_SFR_BTCR_OP_CTRL_MASK);
+
+    // BT1 needs 32 divider edges. The unchanged select preserves the phase.
+    stepTimers_(pFixture->pDevice, 95);
+    GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, EVMU_ADDRESS_SFR_BTCR) &
+                     EVMU_SFR_BTCR_INT1_SRC_MASK, 0);
+    EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_ISL, 0xf0);
+    stepTimers_(pFixture->pDevice, 1);
+    GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, EVMU_ADDRESS_SFR_BTCR) &
+                     EVMU_SFR_BTCR_INT1_SRC_MASK, EVMU_SFR_BTCR_INT1_SRC_MASK);
+
+    GBL_TEST_CASE_END;
+}
+
 GBL_TEST_REGISTER(timer0LongModeRunGates,
+                  timer0PrescalerRunsWhileStopped,
+                  baseTimerSharesTimer0Prescaler,
                   timer1LongModeClockRates,
                   timer1LongModeRunningReload,
                   timer1LongModeLowRunGate);

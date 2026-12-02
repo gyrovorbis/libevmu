@@ -82,7 +82,8 @@ static unsigned baseTimerInt1Rate_(EvmuWord btcr) {
 
 static unsigned baseTimerTicksElapsed_(EvmuTimers* pSelf,
                                        EvmuDevice* pDevice,
-                                       unsigned    cpuCycles)
+                                       unsigned    cpuCycles,
+                                       unsigned    prescalerTicks)
 {
     EvmuTimers_* pSelf_ = EVMU_TIMERS_(pSelf);
     EvmuRam_* pRam = pSelf_->pRam;
@@ -91,17 +92,8 @@ static unsigned baseTimerTicksElapsed_(EvmuTimers* pSelf,
     case EVMU_BASE_TIMER_CLOCK__CYCLE_:
         return consumeStartDelay_(&pSelf_->baseTimer.startDelayCycles, cpuCycles);
     case EVMU_BASE_TIMER_CLOCK__T0_PRESCALER_:
-    {
         pSelf_->baseTimer.startDelayCycles = 0;
-        const uint64_t scaledNumerator =
-            pSelf_->baseTimer.tickRemainder +
-            (uint64_t)cpuCycles;
-        const unsigned elapsed = (unsigned)(scaledNumerator / pSelf_->timer0.tscale);
-
-        pSelf_->baseTimer.tickRemainder = scaledNumerator % pSelf_->timer0.tscale;
-
-        return elapsed;
-    }
+        return prescalerTicks;
     case EVMU_BASE_TIMER_CLOCK__QUARTZ_: {
         pSelf_->baseTimer.startDelayCycles = 0;
         EVMU_OSCILLATOR source = EVMU_OSCILLATOR_QUARTZ;
@@ -202,12 +194,12 @@ static unsigned advanceChainedReloadCounter16_(EvmuTimer* pTimer,
     return highOverflowCount;
 }
 
-static void EvmuTimers_updateBaseTimer_(EvmuTimers* pSelf, unsigned cycles) {
+static void EvmuTimers_updateBaseTimer_(EvmuTimers* pSelf, unsigned cycles, unsigned prescalerTicks) {
     EvmuTimers_* pSelf_  = EVMU_TIMERS_(pSelf);
     EvmuRam_*    pRam    = pSelf_->pRam;
     EvmuDevice*  pDevice = EvmuPeripheral_device(EVMU_PERIPHERAL(pSelf));
     EvmuWord btcr = EvmuRam_readData(pDevice->pRam, EVMU_ADDRESS_SFR_BTCR);
-    const unsigned elapsed = baseTimerTicksElapsed_(pSelf, pDevice, cycles);
+    const unsigned elapsed = baseTimerTicksElapsed_(pSelf, pDevice, cycles, prescalerTicks);
 
     if(!(btcr & EVMU_SFR_BTCR_OP_CTRL_MASK))
         return;
@@ -234,7 +226,17 @@ static void EvmuTimers_updateBaseTimer_(EvmuTimers* pSelf, unsigned cycles) {
     }
 }
 
-static void EvmuTimers_updateTimer0_(EvmuTimers* pSelf, unsigned cycles) {
+static unsigned timer0PrescalerElapsed_(EvmuTimer0* pTimer, unsigned cycles) {
+    const uint64_t phase = pTimer->tbase + (uint64_t)cycles;
+    const unsigned ticks = (unsigned)(phase / pTimer->tscale);
+    pTimer->tbase = (int)(phase % pTimer->tscale);
+    return ticks;
+}
+
+static void EvmuTimers_updateTimer0_(EvmuTimers* pSelf, unsigned ticks) {
+    if(!ticks)
+        return;
+
     EvmuTimers_* pSelf_ = EVMU_TIMERS_(pSelf);
     EvmuRam_* pRam = pSelf_->pRam;
     EvmuDevice* pDevice = EvmuPeripheral_device(EVMU_PERIPHERAL(pSelf));
@@ -244,16 +246,6 @@ static void EvmuTimers_updateTimer0_(EvmuTimers* pSelf, unsigned cycles) {
     const EvmuWord reloadLow = pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T0LR)];
     const EvmuWord reloadHigh = pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T0HR)];
     EvmuTimer0* pTimer = &pSelf_->timer0;
-
-    if(!lowRunning && !highRunning)
-        return;
-
-    const unsigned gatedCycles = consumeStartDelay_(&pTimer->startDelayCycles, cycles);
-    const uint64_t phase = pTimer->tbase + (uint64_t)gatedCycles;
-    const unsigned ticks = (unsigned)(phase / pTimer->tscale);
-    pTimer->tbase = (int)(phase % pTimer->tscale);
-    if(!ticks)
-        return;
 
     if(*pControl & EVMU_SFR_T0CNT_P0LONG_MASK) {
         if(!lowRunning)
@@ -326,8 +318,16 @@ static void EvmuTimers_updateTimer1_(EvmuTimers* pSelf, unsigned cycles) {
 }
 
 void EvmuTimers__advance(EvmuTimers* pSelf, unsigned cycles) {
-    EvmuTimers_updateBaseTimer_(pSelf, cycles);
-    EvmuTimers_updateTimer0_(pSelf, cycles);
+    EvmuTimer0* pTimer0 = &EVMU_TIMERS_(pSelf)->timer0;
+    // The prescaler runs independently of the counter gates. Edges during
+    // the legacy standalone-update startup delay still feed the base timer.
+    const unsigned activeCycles = consumeStartDelay_(&pTimer0->startDelayCycles, cycles);
+    const unsigned earlyTicks = activeCycles != cycles ?
+        timer0PrescalerElapsed_(pTimer0, cycles - activeCycles) : 0;
+    const unsigned ticks = timer0PrescalerElapsed_(pTimer0, activeCycles);
+
+    EvmuTimers_updateBaseTimer_(pSelf, cycles, earlyTicks + ticks);
+    EvmuTimers_updateTimer0_(pSelf, ticks);
     EvmuTimers_updateTimer1_(pSelf, cycles);
 }
 

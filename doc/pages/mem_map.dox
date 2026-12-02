@@ -840,7 +840,7 @@ In 8-bit mode, enables interrupt requests at vector 0x0013 on T0L overflow.
 The 16-bit reload timer uses T0HIE and vector 0x0023.</p>
 
 \subsection t0prr [0x111] T0PRR: Timer 0 Prescaler Reload
-<p>Stores the reload value for the Timer 0 prescaler register (TPR).</p>
+<p>Stores the reload value for the Timer 0 prescaler register (TPR). A write restarts the divider phase even when the reload value stays the same. The prescaler continues to clock with both Timer 0 halves stopped and also feeds the base timer when selected by ISL.</p>
 
 \subsection t0l [0x112] T0L: Timer 0 Low Byte
 <p>Read-only register storing the current value of either the first independently operating 8-bit counter/timer of Timer 0, or the low byte of the combined 16-bit counter/timer of Timer 0, depending on the current <a href="#t0cnt">T0CNT</a> configuration</p>

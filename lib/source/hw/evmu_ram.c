@@ -271,7 +271,6 @@ EVMU_EXPORT EVMU_RESULT EvmuRam_writeData(EvmuRam* pSelf, EvmuAddress addr, Evmu
     case EVMU_ADDRESS_SFR_T0PRR:
         pDev_->pTimers->timer0.tscale = 256 - val;
         pDev_->pTimers->timer0.tbase  = 0;
-        pDev_->pTimers->baseTimer.tickRemainder = 0;
         break;
     case EVMU_ADDRESS_SFR_T0CNT:
     {
