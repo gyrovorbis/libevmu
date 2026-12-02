@@ -321,6 +321,56 @@ GBL_TEST_CASE(highPriorityOverflowDuringEntry) {
     GBL_TEST_CASE_END;
 }
 
+GBL_TEST_CASE(timer0LowInterruptFollowsItsFlag) {
+    EvmuDevice* pDevice = pFixture->pDevice;
+    EvmuRam* pRam = pDevice->pRam;
+    EvmuPic* pPic = pDevice->pPic;
+    EvmuCpu* pCpu = pDevice->pCpu;
+    const EvmuDecodedInstruction reti = { .opcode = EVMU_OPCODE_RETI };
+    const EvmuWord running = EVMU_SFR_T0CNT_P0LRUN_MASK;
+    const EvmuWord enable = EVMU_SFR_T0CNT_T0LIE_MASK;
+    const EvmuWord flag = EVMU_SFR_T0CNT_T0LOVF_MASK;
+    const EvmuAddress control = EVMU_ADDRESS_SFR_T0CNT;
+
+    for(unsigned overflowInHandler = 0; overflowInHandler < 2; ++overflowInHandler) {
+        resetInterruptProbe_(pDevice);
+        EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_T0PRR, 0xff);
+        EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_T0LR, 0xfc);
+        EvmuRam_writeData(pRam, control, running | (overflowInHandler ? enable : 0));
+        GBL_TEST_VERIFY(waitForFlags_(pDevice, control, flag));
+
+        // A latched flag can outlive the stopped timer with its gate closed.
+        if(!overflowInHandler)
+            EvmuRam_writeData(pRam, control, flag);
+        EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_IE, EVMU_SFR_IE_IE7_MASK);
+        if(!overflowInHandler) {
+            GBL_TEST_VERIFY(!pollInterrupt_(pPic));
+            EvmuRam_writeData(pRam, control, flag | enable);
+        }
+        GBL_TEST_VERIFY(pollInterrupt_(pPic));
+        GBL_TEST_COMPARE(EvmuCpu_pc(pCpu), EVMU_ISR_ADDR_EXT_INT2_T0L);
+
+        if(overflowInHandler) {
+            // A second overflow while this handler is active sets the
+            // same flag. One acknowledgment clears the pending request.
+            EvmuRam_writeData(pRam, control, running | enable);
+            GBL_TEST_VERIFY(waitForFlags_(pDevice, control, flag));
+        }
+        EvmuRam_writeData(pRam, control, enable);
+        GBL_TEST_CALL(EvmuCpu_execute(pCpu, &reti));
+        GBL_TEST_VERIFY(!pollInterrupt_(pPic));
+        GBL_TEST_COMPARE(EvmuCpu_pc(pCpu), 0x0200);
+    }
+
+    EvmuRam_writeData(pRam, control, EVMU_SFR_T0CNT_P0LONG_MASK | flag | enable);
+    GBL_TEST_VERIFY(!pollInterrupt_(pPic));
+    EvmuPic_raiseIrq(pPic, EVMU_IRQ_EXT_INT2_T0L);
+    GBL_TEST_VERIFY(pollInterrupt_(pPic));
+    GBL_TEST_COMPARE(EvmuCpu_pc(pCpu), EVMU_ISR_ADDR_EXT_INT2_T0L);
+
+    GBL_TEST_CASE_END;
+}
+
 GBL_TEST_CASE(timer0HighInterruptMasks) {
     EvmuDevice* pDevice = pFixture->pDevice;
     EvmuRam* pRam = pDevice->pRam;
@@ -775,6 +825,7 @@ GBL_TEST_REGISTER(baseTimerLateLocalEnable,
                   pconWritesDeferInterruptAcceptance,
                   nestedInterruptWaitsForBothPconWrites,
                   highPriorityOverflowDuringEntry,
+                  timer0LowInterruptFollowsItsFlag,
                   timer0HighInterruptMasks,
                   timerInterruptArbitration,
                   timer1SharedVectorReentry,

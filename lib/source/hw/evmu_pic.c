@@ -134,6 +134,7 @@ static EvmuIrqMask EvmuPic__pendingIrqs_(const EvmuPic_* pSelf_) {
     const EvmuWord t1cnt = pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T1CNT)];
     const EvmuWord bt0 = EVMU_SFR_BTCR_INT0_SRC_MASK | EVMU_SFR_BTCR_INT0_REQ_EN_MASK;
     const EvmuWord bt1 = EVMU_SFR_BTCR_INT1_SRC_MASK | EVMU_SFR_BTCR_INT1_REQ_EN_MASK;
+    const EvmuWord t0Low  = EVMU_SFR_T0CNT_T0LOVF_MASK | EVMU_SFR_T0CNT_T0LIE_MASK;
     const EvmuWord t0High = EVMU_SFR_T0CNT_P0HOVF_MASK | EVMU_SFR_T0CNT_T0HIE_MASK;
     const EvmuWord t1Low  = EVMU_SFR_T1CNT_T1LOVF_MASK | EVMU_SFR_T1CNT_T1LIE_MASK;
     const EvmuWord t1High = EVMU_SFR_T1CNT_T1HOVF_MASK | EVMU_SFR_T1CNT_T1HIE_MASK;
@@ -143,6 +144,8 @@ static EvmuIrqMask EvmuPic__pendingIrqs_(const EvmuPic_* pSelf_) {
     // flag and local enable are set.
     if((btcr & bt0) == bt0 || (btcr & bt1) == bt1)
         pending |= 1u << EVMU_IRQ_EXT_INT3_TBASE;
+    if((t0cnt & (EVMU_SFR_T0CNT_P0LONG_MASK | t0Low)) == t0Low)
+        pending |= 1u << EVMU_IRQ_EXT_INT2_T0L;
     if((t0cnt & t0High) == t0High)
         pending |= 1u << EVMU_IRQ_T0H;
     if((t1cnt & t1Low) == t1Low || (t1cnt & t1High) == t1High)

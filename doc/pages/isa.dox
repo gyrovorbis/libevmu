@@ -82,6 +82,11 @@ return. Sega also documents acceptance restrictions on certain register
 writes and flash writes.
 [VMU Hardware Manual, VMD-145](https://dmitry.gr/images/VMU.pdf#page=313)
 
+In split mode, T0L can request its vector while its overflow flag and
+local enable are set, including when the counter has been stopped.
+Acknowledging the flag or disabling the source cancels an unaccepted
+request. The external INT2 source also uses this vector.
+
 Writing `PCON` while the CPU is awake blocks acceptance for that
 instruction, even if its value stays the same. A bit clear, accumulator
 store, and immediate store all defer delivery. Reads of `PCON` and

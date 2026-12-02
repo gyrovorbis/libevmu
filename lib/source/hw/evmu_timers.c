@@ -254,7 +254,6 @@ static void EvmuTimers_updateTimer0_(EvmuTimers* pSelf, unsigned ticks) {
 
     EvmuTimers_* pSelf_ = EVMU_TIMERS_(pSelf);
     EvmuRam_* pRam = pSelf_->pRam;
-    EvmuDevice* pDevice = EvmuPeripheral_device(EVMU_PERIPHERAL(pSelf));
     EvmuWord* pControl = &pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T0CNT)];
     const GblBool lowRunning = (*pControl & EVMU_SFR_T0CNT_P0LRUN_MASK) != 0;
     const GblBool highRunning = (*pControl & EVMU_SFR_T0CNT_P0HRUN_MASK) != 0;
@@ -280,11 +279,8 @@ static void EvmuTimers_updateTimer0_(EvmuTimers* pSelf, unsigned ticks) {
         }
     }
 
-    if(lowRunning && advanceReloadCounter8(&pTimer->base.tl, ticks, reloadLow)) {
+    if(lowRunning && advanceReloadCounter8(&pTimer->base.tl, ticks, reloadLow))
         *pControl |= EVMU_SFR_T0CNT_T0LOVF_MASK;
-        if(*pControl & EVMU_SFR_T0CNT_T0LIE_MASK)
-            EvmuPic_raiseIrq(pDevice->pPic, EVMU_IRQ_EXT_INT2_T0L);
-    }
 
     if(highRunning && advanceReloadCounter8(&pTimer->base.th, ticks, reloadHigh))
         *pControl |= EVMU_SFR_T0CNT_P0HOVF_MASK;
