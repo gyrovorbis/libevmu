@@ -93,6 +93,17 @@ the low-priority request remains pending, the VMU completes one more
 foreground instruction after the next `RETI` before servicing the
 low-priority source.
 
+\subsection base_timer_requests Base timer request eligibility
+
+BT0 and BT1 each request the shared base timer vector while their own
+`BTCR` flag and local enable are both set. Software can set either flag
+with a bit or byte write, even while the counter is stopped. A local
+enable can make an existing flag eligible without another overflow.
+Clearing a flag or disabling its source suppresses delivery while the
+request is still pending. After a handler acknowledges one source,
+the other source can request a second entry if its flag and local
+enable remain set.
+
 */
 
 /*! \page specs Technical Specifications

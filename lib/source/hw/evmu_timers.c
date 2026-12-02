@@ -232,15 +232,10 @@ static void EvmuTimers_updateBaseTimer_(EvmuTimers* pSelf, unsigned cycles, unsi
         if(int1Rate && (currentCounter / int1Rate) < (nextCounter / int1Rate)) {
             pSelf_->baseTimer.bt1EdgeThisAdvance = GBL_TRUE;
             pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_BTCR)] |= EVMU_SFR_BTCR_INT1_SRC_MASK;
-            if(btcr & EVMU_SFR_BTCR_INT1_REQ_EN_MASK)
-                EvmuPic_raiseIrq(pDevice->pPic, EVMU_IRQ_EXT_INT3_TBASE);
         }
 
-        if((currentCounter / int0Rate) < (nextCounter / int0Rate)) {
+        if((currentCounter / int0Rate) < (nextCounter / int0Rate))
             pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_BTCR)] |= EVMU_SFR_BTCR_INT0_SRC_MASK;
-            if(btcr & EVMU_SFR_BTCR_INT0_REQ_EN_MASK)
-                EvmuPic_raiseIrq(pDevice->pPic, EVMU_IRQ_EXT_INT3_TBASE);
-        }
 
         pSelf_->baseTimer.counter = (uint16_t)(nextCounter & EVMU_BASE_TIMER_COUNTER_MASK_);
     }

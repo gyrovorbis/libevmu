@@ -2848,10 +2848,7 @@ GBL_TEST_CASE(clockApiReflectsAndUpdatesRegisters) {
 static void baseTimerDefaultHalfSecondQuartz_(GblTestFixture* pFixture) {
     GBL_CTX_BEGIN(NULL);
 
-    EvmuPic_* pPic_ = EVMU_PIC_(pFixture->pDevice->pPic);
-
     EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_BTCR, 0);
-    pPic_->intReq = 0;
     EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_OCR,
                       EVMU_SFR_OCR_OCR7_MASK |
                       EVMU_SFR_OCR_OCR5_MASK |
@@ -2869,7 +2866,6 @@ static void baseTimerDefaultHalfSecondQuartz_(GblTestFixture* pFixture) {
     GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, EVMU_ADDRESS_SFR_BTCR) &
                          EVMU_SFR_BTCR_INT0_SRC_MASK,
                      0);
-    GBL_TEST_COMPARE(pPic_->intReq & (1u << EVMU_IRQ_EXT_INT3_TBASE), 0);
 
     stepBaseTimer_(pFixture->pDevice, 1);
 
@@ -2878,8 +2874,6 @@ static void baseTimerDefaultHalfSecondQuartz_(GblTestFixture* pFixture) {
     GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, EVMU_ADDRESS_SFR_BTCR) &
                          EVMU_SFR_BTCR_INT0_SRC_MASK,
                      EVMU_SFR_BTCR_INT0_SRC_MASK);
-    GBL_TEST_COMPARE(pPic_->intReq & (1u << EVMU_IRQ_EXT_INT3_TBASE),
-                     (EvmuIrqMask)(1u << EVMU_IRQ_EXT_INT3_TBASE));
 
     GBL_CTX_END_BLOCK();
 }
@@ -2887,7 +2881,6 @@ static void baseTimerDefaultHalfSecondQuartz_(GblTestFixture* pFixture) {
 static void baseTimerCycleClockModes_(GblTestFixture* pFixture) {
     GBL_CTX_BEGIN(NULL);
 
-    EvmuPic_* pPic_ = EVMU_PIC_(pFixture->pDevice->pPic);
     const EvmuWord islCycleClock = 0xd0;
     const EvmuWord btcrInt1Fast2 =
         EVMU_SFR_BTCR_OP_CTRL_MASK |
@@ -2901,7 +2894,6 @@ static void baseTimerCycleClockModes_(GblTestFixture* pFixture) {
         0x30u;
 
     EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_BTCR, 0);
-    pPic_->intReq = 0;
     EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_ISL, islCycleClock);
 
     EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_BTCR,
@@ -2928,11 +2920,8 @@ static void baseTimerCycleClockModes_(GblTestFixture* pFixture) {
     GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, EVMU_ADDRESS_SFR_BTCR) &
                          EVMU_SFR_BTCR_INT1_SRC_MASK,
                      EVMU_SFR_BTCR_INT1_SRC_MASK);
-    GBL_TEST_COMPARE(pPic_->intReq & (1u << EVMU_IRQ_EXT_INT3_TBASE),
-                     (EvmuIrqMask)(1u << EVMU_IRQ_EXT_INT3_TBASE));
 
     EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_BTCR, 0);
-    pPic_->intReq = 0;
     EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_BTCR,
                       EVMU_SFR_BTCR_OP_CTRL_MASK |
                       EVMU_SFR_BTCR_INT1_REQ_EN_MASK |
@@ -2960,7 +2949,6 @@ static void baseTimerCycleClockModes_(GblTestFixture* pFixture) {
                       EVMU_SFR_BTCR_OP_CTRL_MASK |
                       EVMU_SFR_BTCR_INT0_REQ_EN_MASK |
                       EVMU_SFR_BTCR_INT0_CYCLE_CTRL_MASK);
-    pPic_->intReq = 0;
 
     stepBaseTimer_(pFixture->pDevice, 63);
     GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, EVMU_ADDRESS_SFR_BTCR) &
@@ -2981,7 +2969,6 @@ static void baseTimerCycleClockModes_(GblTestFixture* pFixture) {
 
     EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_BTCR, 0);
     EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_BTCR, btcrInt1Fast2);
-    pPic_->intReq = 0;
 
     stepBaseTimer_(pFixture->pDevice, 1);
     GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, EVMU_ADDRESS_SFR_BTCR) &
@@ -3002,7 +2989,6 @@ static void baseTimerCycleClockModes_(GblTestFixture* pFixture) {
 
     EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_BTCR, 0);
     EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_BTCR, btcrInt1Fast8);
-    pPic_->intReq = 0;
 
     stepBaseTimer_(pFixture->pDevice, 7);
     GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, EVMU_ADDRESS_SFR_BTCR) &

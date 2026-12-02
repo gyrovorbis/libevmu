@@ -46,6 +46,132 @@ static GblBool pollInterrupt_(EvmuPic* pPic) {
     return EvmuPic_update(pPic) || EvmuPic_update(pPic);
 }
 
+static const struct {
+    EvmuWord enable;
+    EvmuWord flag;
+    unsigned flagBit;
+} baseSources_[] = {
+    { EVMU_SFR_BTCR_INT0_REQ_EN_MASK, EVMU_SFR_BTCR_INT0_SRC_MASK, EVMU_SFR_BTCR_INT0_SRC_POS },
+    { EVMU_SFR_BTCR_INT1_REQ_EN_MASK, EVMU_SFR_BTCR_INT1_SRC_MASK, EVMU_SFR_BTCR_INT1_SRC_POS },
+};
+
+static EvmuWord latchBaseFlags_(EvmuDevice* pDevice, EvmuWord enables, EvmuWord flags) {
+    EvmuRam* pRam = pDevice->pRam;
+    EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_ISL, 0xd0); // CPU cycles
+    EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_BTCR, EVMU_SFR_BTCR_OP_CTRL_MASK | enables);
+    for(unsigned cycle = 0; cycle <= 16384; ++cycle) {
+        EvmuTimers_update(pDevice->pTimers);
+        const EvmuWord btcr = EvmuRam_readData(pRam, EVMU_ADDRESS_SFR_BTCR);
+        if((btcr & flags) == flags) {
+            const EvmuWord stopped = btcr & ~EVMU_SFR_BTCR_OP_CTRL_MASK;
+            EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_BTCR, stopped);
+            return stopped;
+        }
+    }
+    return 0;
+}
+
+GBL_TEST_CASE(baseTimerLateLocalEnable) {
+    EvmuDevice* pDevice = pFixture->pDevice;
+    EvmuRam* pRam = pDevice->pRam;
+    EvmuPic* pPic = pDevice->pPic;
+
+    for(unsigned source = 0; source < GBL_COUNT_OF(baseSources_); ++source) {
+        const EvmuWord enable = baseSources_[source].enable;
+        const EvmuWord flag = baseSources_[source].flag;
+        for(unsigned initialEnable = 0; initialEnable < 2; ++initialEnable) {
+            for(unsigned clear = 0; clear < 2; ++clear) {
+                resetInterruptProbe_(pDevice);
+                const EvmuWord latched =
+                    latchBaseFlags_(pDevice, initialEnable ? enable : 0, flag);
+                GBL_TEST_VERIFY(latched & flag);
+                GBL_TEST_VERIFY(!EvmuPic_update(pPic));
+
+                const EvmuWord staged = latched & ~(enable | (clear ? flag : 0));
+                EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_BTCR, staged);
+                EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_IE, EVMU_SFR_IE_IE7_MASK);
+                GBL_TEST_VERIFY(!EvmuPic_update(pPic));
+                EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_BTCR, staged | enable);
+                GBL_TEST_COMPARE(EvmuPic_update(pPic), !clear);
+                GBL_TEST_COMPARE(EvmuCpu_pc(pDevice->pCpu),
+                                 clear ? 0x0200 : EVMU_ISR_ADDR_EXT_INT3_TBASE);
+            }
+        }
+    }
+
+    GBL_TEST_CASE_END;
+}
+
+GBL_TEST_CASE(baseTimerSoftwareFlagWrites) {
+    EvmuDevice* pDevice = pFixture->pDevice;
+    EvmuRam* pRam = pDevice->pRam;
+    EvmuPic* pPic = pDevice->pPic;
+
+    for(unsigned source = 0; source < GBL_COUNT_OF(baseSources_); ++source) {
+        const EvmuWord enable = baseSources_[source].enable;
+        const EvmuWord flag = baseSources_[source].flag;
+        for(unsigned store = 0; store < 2; ++store) {
+            for(unsigned ramControl = 0; ramControl < 2; ++ramControl) {
+                resetInterruptProbe_(pDevice);
+                EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_BTCR, enable);
+                EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_ACC, enable | flag);
+                const EvmuDecodedInstruction instruction = {
+                    .opcode = store ? EVMU_OPCODE_ST : EVMU_OPCODE_SET1,
+                    .operands = {
+                        .direct = ramControl ? 0x20 : EVMU_ADDRESS_SFR_BTCR,
+                        .bit = baseSources_[source].flagBit,
+                    },
+                };
+                GBL_TEST_CALL(EvmuCpu_execute(pDevice->pCpu, &instruction));
+                GBL_TEST_COMPARE(EvmuRam_readData(pRam, EVMU_ADDRESS_SFR_BTCR),
+                                 ramControl ? enable : enable | flag);
+                GBL_TEST_VERIFY(!EvmuPic_update(pPic));
+                EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_IE, EVMU_SFR_IE_IE7_MASK);
+                GBL_TEST_COMPARE(EvmuPic_update(pPic), !ramControl);
+            }
+        }
+    }
+
+    GBL_TEST_CASE_END;
+}
+
+GBL_TEST_CASE(baseTimerSharedVectorReentry) {
+    EvmuDevice* pDevice = pFixture->pDevice;
+    EvmuRam* pRam = pDevice->pRam;
+    EvmuPic* pPic = pDevice->pPic;
+    EvmuCpu* pCpu = pDevice->pCpu;
+    const EvmuDecodedInstruction reti = { .opcode = EVMU_OPCODE_RETI };
+    const EvmuWord enables = baseSources_[0].enable | baseSources_[1].enable;
+    const EvmuWord flags = baseSources_[0].flag | baseSources_[1].flag;
+
+    for(unsigned first = 0; first < GBL_COUNT_OF(baseSources_); ++first) {
+        resetInterruptProbe_(pDevice);
+        const EvmuWord latched = latchBaseFlags_(pDevice, enables, flags);
+        GBL_TEST_COMPARE(latched, enables | flags);
+        EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_IE, EVMU_SFR_IE_IE7_MASK);
+        GBL_TEST_VERIFY(pollInterrupt_(pPic));
+        GBL_TEST_COMPARE(EvmuCpu_pc(pCpu), EVMU_ISR_ADDR_EXT_INT3_TBASE);
+
+        const EvmuWord other = latched & ~baseSources_[first].flag;
+        EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_BTCR, other);
+        GBL_TEST_CALL(EvmuCpu_execute(pCpu, &reti));
+        GBL_TEST_VERIFY(pollInterrupt_(pPic));
+        GBL_TEST_COMPARE(EvmuCpu_pc(pCpu), EVMU_ISR_ADDR_EXT_INT3_TBASE);
+
+        EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_BTCR, enables);
+        GBL_TEST_CALL(EvmuCpu_execute(pCpu, &reti));
+        GBL_TEST_VERIFY(!pollInterrupt_(pPic));
+        GBL_TEST_COMPARE(EvmuCpu_pc(pCpu), 0x0200);
+    }
+
+    // A separate external source can still request this vector.
+    EvmuPic_raiseIrq(pPic, EVMU_IRQ_EXT_INT3_TBASE);
+    GBL_TEST_VERIFY(pollInterrupt_(pPic));
+    GBL_TEST_COMPARE(EvmuCpu_pc(pCpu), EVMU_ISR_ADDR_EXT_INT3_TBASE);
+
+    GBL_TEST_CASE_END;
+}
+
 GBL_TEST_CASE(timer0HighInterruptMasks) {
     EvmuDevice* pDevice = pFixture->pDevice;
     EvmuRam* pRam = pDevice->pRam;
@@ -494,7 +620,10 @@ GBL_TEST_CASE(pendingTimersUsePriorityAfterReti) {
     GBL_TEST_CASE_END;
 }
 
-GBL_TEST_REGISTER(timer0HighInterruptMasks,
+GBL_TEST_REGISTER(baseTimerLateLocalEnable,
+                  baseTimerSoftwareFlagWrites,
+                  baseTimerSharedVectorReentry,
+                  timer0HighInterruptMasks,
                   timerInterruptArbitration,
                   timer1SharedVectorReentry,
                   timer0InterruptEntryMatchesHardware,
