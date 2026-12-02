@@ -2775,19 +2775,19 @@ GBL_TEST_CASE(clockApiReflectsAndUpdatesRegisters) {
     GBL_TEST_VERIFY(GBL_RESULT_SUCCESS(EvmuClock_setSystemState(pClock, EVMU_CLOCK_SYSTEM_STATE_HALT)));
     GBL_TEST_COMPARE(EvmuClock_systemState(pClock), EVMU_CLOCK_SYSTEM_STATE_HALT);
     GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, EVMU_ADDRESS_SFR_PCON),
-                     EVMU_SFR_PCON_HALT_MASK);
+                     0xfc | EVMU_SFR_PCON_HALT_MASK);
 
     GBL_TEST_VERIFY(GBL_RESULT_SUCCESS(EvmuClock_setSystemState(pClock, EVMU_CLOCK_SYSTEM_STATE_HOLD)));
     GBL_TEST_COMPARE(EvmuClock_systemState(pClock), EVMU_CLOCK_SYSTEM_STATE_HOLD);
     GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, EVMU_ADDRESS_SFR_PCON),
-                     EVMU_SFR_PCON_HOLD_MASK);
+                     0xfc | EVMU_SFR_PCON_HOLD_MASK);
     GBL_TEST_VERIFY(!EvmuClock_oscillatorActive(pClock, EVMU_OSCILLATOR_QUARTZ));
     GBL_TEST_VERIFY(!EvmuClock_oscillatorActive(pClock, EVMU_OSCILLATOR_RC));
     GBL_TEST_VERIFY(!EvmuClock_oscillatorActive(pClock, EVMU_OSCILLATOR_CF));
 
     GBL_TEST_VERIFY(GBL_RESULT_SUCCESS(EvmuClock_setSystemState(pClock, EVMU_CLOCK_SYSTEM_STATE_RUNNING)));
     GBL_TEST_COMPARE(EvmuClock_systemState(pClock), EVMU_CLOCK_SYSTEM_STATE_RUNNING);
-    GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, EVMU_ADDRESS_SFR_PCON), 0);
+    GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, EVMU_ADDRESS_SFR_PCON), 0xfc);
     GBL_TEST_VERIFY(EvmuClock_oscillatorActive(pClock, EVMU_OSCILLATOR_QUARTZ));
     GBL_TEST_VERIFY(EvmuClock_oscillatorActive(pClock, EVMU_OSCILLATOR_RC));
     GBL_TEST_VERIFY(EvmuClock_oscillatorActive(pClock, EVMU_OSCILLATOR_CF));
@@ -3116,7 +3116,7 @@ GBL_TEST_CASE(clockHoldStopsCpuAndTimers) {
     GBL_TEST_COMPARE(EvmuLcd_decoratedPixel(pLcd, 0, 0), 255);
     GBL_TEST_COMPARE(EvmuLcd_decoratedPixel(pLcd, 1, 0), 255);
     GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, EVMU_ADDRESS_SFR_PCON),
-                     EVMU_SFR_PCON_HOLD_MASK);
+                     0xfc | EVMU_SFR_PCON_HOLD_MASK);
 
     GBL_TEST_CASE_END;
 }
@@ -3134,7 +3134,7 @@ GBL_TEST_CASE(clockHoldCancelsOnPort3Input) {
     EvmuIBehavior_update(EVMU_IBEHAVIOR(pGamepad), 0);
 
     GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, EVMU_ADDRESS_SFR_PCON),
-                     0);
+                     0xfc);
     GBL_TEST_VERIFY(pFixture->pDevice->pLcd->screenChanged);
     GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, EVMU_ADDRESS_SFR_P3INT) &
                          EVMU_SFR_P3INT_P31INT_MASK,

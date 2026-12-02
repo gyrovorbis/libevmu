@@ -702,12 +702,16 @@ Used to suspend the CPU and its peripherals to reduce power consumption. These b
 |7|6|5|4|3|2|1   |0   |
 |-|-|-|-|-|-|----|----|
 | | | | | | |HOLD|HALT|
+Bits 7–2 read as 1.
 <p><b>HOLD (bit 1): Suspend CPU and Timers</b><br>
 When set to 1, puts the VMU into a deep sleep, stopping the CPU, all timers, and all oscillators. Only an external interrupt or reset will cause operations to resume. Not in the official documents and will cause the BIOS to no longer maintain the proper time, since the base timer is halted.
 </p>
 
 <p><b>HALT (bit 0): Halt CPU</b><br>
-When set to 1, stops CPU instruction execution while allowing timers and all other peripherals to continue operating normally. Any interrupt will wake the CPU up and resume execution.
+When set to 1, stops CPU instruction execution while timers continue to run.
+An eligible interrupt clears HALT and wakes the CPU. Inside a timer handler,
+a same-priority request remains pending and a higher-priority request can
+wake the CPU and enter its own handler.
 </p>
 
 \subsection ie [0x108] IE: Interrupt Enable Control

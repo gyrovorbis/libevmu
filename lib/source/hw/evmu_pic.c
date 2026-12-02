@@ -198,8 +198,8 @@ GblBool EvmuPic__serviceIrq(EvmuPic* pSelf, EvmuIrqSelection selection) {
     pSelf_->intStack[selection.priority] = mask;
     EvmuRam_pushStack(pRam, pc & 0xff);
     EvmuRam_pushStack(pRam, pc >> 8);
-    EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_PCON,
-                      EvmuRam_readData(pRam, EVMU_ADDRESS_SFR_PCON) & ~EVMU_SFR_PCON_HALT_MASK);
+    // The hardware clears HALT on IRQ entry without a guest PCON write.
+    pSelf_->pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_PCON)] &= ~EVMU_SFR_PCON_HALT_MASK;
     EvmuCpu_setPc(pDevice->pCpu, EvmuPic_isrAddress(selection.irq));
     return GBL_TRUE;
 }

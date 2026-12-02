@@ -172,6 +172,95 @@ GBL_TEST_CASE(baseTimerSharedVectorReentry) {
     GBL_TEST_CASE_END;
 }
 
+GBL_TEST_CASE(pconWritesDeferInterruptAcceptance) {
+    EvmuDevice* pDevice = pFixture->pDevice;
+    EvmuRam* pRam = pDevice->pRam;
+    EvmuCpu* pCpu = pDevice->pCpu;
+    const EvmuAddress start = 0x0200;
+    const struct {
+        EvmuWord opcode;
+        EvmuWord sfrAddressBit;
+        GblBool write;
+    } forms[] = {
+        { EVMU_OPCODE_CLR1, 0x10, GBL_TRUE },
+        { EVMU_OPCODE_ST,   0x01, GBL_TRUE },
+        { EVMU_OPCODE_MOV,  0x01, GBL_TRUE },
+        { EVMU_OPCODE_LD,   0x01, GBL_FALSE },
+    };
+
+    for(unsigned i = 0; i < GBL_COUNT_OF(forms); ++i) {
+        for(unsigned pcon = 0; pcon < 2; ++pcon) {
+            resetInterruptProbe_(pDevice);
+            GBL_TEST_CALL(EvmuRam_setProgramSrc(pRam, EVMU_PROGRAM_SRC_FLASH_BANK_0));
+            const EvmuWord opcode = forms[i].opcode | (pcon ? forms[i].sfrAddressBit : 0);
+            const EvmuAddress nextPc = start + EvmuIsa_format(opcode)->bytes;
+            GBL_TEST_CALL(EvmuRam_writeProgram(pRam, start, opcode));
+            GBL_TEST_CALL(EvmuRam_writeProgram(pRam, start + 1,
+                pcon ? (EvmuWord)EVMU_ADDRESS_SFR_PCON : 0x20));
+            GBL_TEST_CALL(EvmuRam_writeProgram(pRam, start + 2, 0)); // MOV immediate or NOP
+            GBL_TEST_CALL(EvmuRam_writeProgram(pRam, nextPc, EVMU_OPCODE_NOP));
+            EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_ACC, 0);
+            EvmuRam_writeData(pRam, 0x20, 0);
+            EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_T1CNT, 0x03);
+            EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_IE, EVMU_SFR_IE_IE7_MASK);
+
+            const GblBool defer = pcon && forms[i].write;
+            GBL_TEST_CALL(EvmuIBehavior_update(EVMU_IBEHAVIOR(pDevice), 1));
+            if(defer) {
+                GBL_TEST_COMPARE(EvmuCpu_pc(pCpu), nextPc);
+                GBL_TEST_COMPARE(EvmuRam_readData(pRam, EVMU_ADDRESS_SFR_SP), 0x7f);
+                GBL_TEST_CALL(EvmuIBehavior_update(EVMU_IBEHAVIOR(pDevice), 1));
+            }
+            GBL_TEST_COMPARE(EvmuCpu_pc(pCpu), EVMU_ISR_ADDR_T1);
+            GBL_TEST_COMPARE(EvmuRam_readData(pRam, EVMU_ADDRESS_SFR_SP), 0x81);
+            const EvmuAddress savedPc = EvmuRam_viewStack(pRam, 1) |
+                                        (EvmuRam_viewStack(pRam, 0) << 8);
+            GBL_TEST_COMPARE(savedPc, nextPc + defer);
+            GBL_TEST_COMPARE(EvmuRam_readData(pRam, EVMU_ADDRESS_SFR_PCON), 0xfc);
+        }
+    }
+
+    GBL_TEST_CASE_END;
+}
+
+GBL_TEST_CASE(nestedInterruptWaitsForBothPconWrites) {
+    EvmuDevice* pDevice = pFixture->pDevice;
+    EvmuRam* pRam = pDevice->pRam;
+    EvmuCpu* pCpu = pDevice->pCpu;
+    const EvmuAddress lowVector = EVMU_ISR_ADDR_T1;
+    const EvmuWord handler[] = {
+        EVMU_OPCODE_CLR1 | 0x10, (EvmuWord)EVMU_ADDRESS_SFR_PCON,
+        EVMU_OPCODE_CLR1 | 0x10, (EvmuWord)EVMU_ADDRESS_SFR_PCON,
+        EVMU_OPCODE_NOP,
+    };
+
+    resetInterruptProbe_(pDevice);
+    GBL_TEST_CALL(EvmuRam_setProgramSrc(pRam, EVMU_PROGRAM_SRC_FLASH_BANK_0));
+    GBL_TEST_CALL(EvmuRam_writeProgram(pRam, 0x0200, EVMU_OPCODE_NOP));
+    for(unsigned byte = 0; byte < sizeof(handler); ++byte)
+        GBL_TEST_CALL(EvmuRam_writeProgram(pRam, lowVector + byte, handler[byte]));
+    EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_T1CNT, 0x03);
+    EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_IP, EVMU_SFR_IP_T0H_MASK);
+    EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_IE, EVMU_SFR_IE_IE7_MASK);
+    GBL_TEST_CALL(EvmuIBehavior_update(EVMU_IBEHAVIOR(pDevice), 1));
+    GBL_TEST_COMPARE(EvmuCpu_pc(pCpu), lowVector);
+    EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_T1CNT, 0);
+    EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_T0CNT, 0x0c);
+
+    GBL_TEST_CALL(EvmuIBehavior_update(EVMU_IBEHAVIOR(pDevice), 1));
+    GBL_TEST_COMPARE(EvmuCpu_pc(pCpu), lowVector + 2);
+    GBL_TEST_CALL(EvmuIBehavior_update(EVMU_IBEHAVIOR(pDevice), 1));
+    GBL_TEST_COMPARE(EvmuCpu_pc(pCpu), lowVector + 4);
+    GBL_TEST_CALL(EvmuIBehavior_update(EVMU_IBEHAVIOR(pDevice), 1));
+    GBL_TEST_COMPARE(EvmuCpu_pc(pCpu), EVMU_ISR_ADDR_T0H);
+    GBL_TEST_COMPARE(EvmuRam_readData(pRam, EVMU_ADDRESS_SFR_SP), 0x83);
+    const EvmuAddress savedPc = EvmuRam_viewStack(pRam, 1) |
+                                (EvmuRam_viewStack(pRam, 0) << 8);
+    GBL_TEST_COMPARE(savedPc, lowVector + sizeof(handler));
+
+    GBL_TEST_CASE_END;
+}
+
 GBL_TEST_CASE(timer0HighInterruptMasks) {
     EvmuDevice* pDevice = pFixture->pDevice;
     EvmuRam* pRam = pDevice->pRam;
@@ -623,6 +712,8 @@ GBL_TEST_CASE(pendingTimersUsePriorityAfterReti) {
 GBL_TEST_REGISTER(baseTimerLateLocalEnable,
                   baseTimerSoftwareFlagWrites,
                   baseTimerSharedVectorReentry,
+                  pconWritesDeferInterruptAcceptance,
+                  nestedInterruptWaitsForBothPconWrites,
                   timer0HighInterruptMasks,
                   timerInterruptArbitration,
                   timer1SharedVectorReentry,
