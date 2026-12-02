@@ -69,6 +69,12 @@ T0H interrupt can enter with the high overflow flag already clear.
 Clearing the low overflow flag leaves a pending T0H request eligible
 when the T0L interrupt is disabled.
 
+A higher-priority interrupt can preempt during entry to a lower-priority
+vector, after the lower return frame is stacked and before the first
+vector instruction executes. The inner return frame then contains the
+lower vector address. With a later request, the inner frame can instead
+point to the next instruction in the lower handler.
+
 \ref reti "RETI" blocks acceptance while it executes. A higher-priority
 timer interrupt can preempt a lower-priority handler before its `RETI`
 begins. A request that becomes eligible during `RETI` waits for the

@@ -261,6 +261,66 @@ GBL_TEST_CASE(nestedInterruptWaitsForBothPconWrites) {
     GBL_TEST_CASE_END;
 }
 
+GBL_TEST_CASE(highPriorityOverflowDuringEntry) {
+    EvmuDevice* pDevice = pFixture->pDevice;
+    EvmuRam* pRam = pDevice->pRam;
+    EvmuCpu* pCpu = pDevice->pCpu;
+    const EvmuAddress start = 0x0200;
+    const EvmuAddress marker = 0x20;
+    const struct {
+        EvmuAddress vector, control, reload;
+        EvmuWord priority, running, pending;
+    } timer[] = {
+        { EVMU_ISR_ADDR_T0H, EVMU_ADDRESS_SFR_T0CNT, EVMU_ADDRESS_SFR_T0HR,
+          EVMU_SFR_IP_T0H_MASK, 0x84, 0x0c },
+        { EVMU_ISR_ADDR_T1, EVMU_ADDRESS_SFR_T1CNT, EVMU_ADDRESS_SFR_T1LR,
+          EVMU_SFR_IP_T1_MASK, 0x41, 0x03 },
+    };
+
+    for(unsigned high = 0; high < GBL_COUNT_OF(timer); ++high) {
+        const unsigned low = high ^ 1;
+        // Place the high overflow in either of the two entry cycles.
+        for(unsigned late = 0; late < 2; ++late) {
+            const EvmuWord program[] = {
+                EVMU_OPCODE_MOV | 1, (EvmuWord)timer[high].control, timer[high].running,
+                EVMU_OPCODE_NOP,
+            };
+            resetInterruptProbe_(pDevice);
+            GBL_TEST_CALL(EvmuRam_setProgramSrc(pRam, EVMU_PROGRAM_SRC_FLASH_BANK_0));
+            for(unsigned byte = 0; byte < sizeof(program); ++byte)
+                GBL_TEST_CALL(EvmuRam_writeProgram(pRam, start + byte, program[byte]));
+            GBL_TEST_CALL(EvmuRam_writeProgram(pRam, timer[low].vector, EVMU_OPCODE_INC));
+            GBL_TEST_CALL(EvmuRam_writeProgram(pRam, timer[low].vector + 1, marker));
+            EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_PSW, 0);
+            EvmuRam_writeData(pRam, marker, 0);
+            EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_T0PRR, 0xff);
+            EvmuRam_writeData(pRam, timer[high].reload, 0xfe - late);
+            EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_IP, timer[high].priority);
+            EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_IE, EVMU_SFR_IE_IE7_MASK);
+
+            GBL_TEST_CALL(EvmuIBehavior_update(EVMU_IBEHAVIOR(pDevice), 1)); // timer start
+            EvmuRam_writeData(pRam, timer[low].control, timer[low].pending);
+            GBL_TEST_CALL(EvmuIBehavior_update(EVMU_IBEHAVIOR(pDevice), 1)); // foreground NOP
+            if(late) {
+                GBL_TEST_COMPARE(EvmuCpu_pc(pCpu), timer[low].vector);
+                GBL_TEST_COMPARE(EvmuRam_readData(pRam, marker), 0);
+                GBL_TEST_CALL(EvmuIBehavior_update(EVMU_IBEHAVIOR(pDevice), 1)); // vector INC
+            }
+            GBL_TEST_COMPARE(EvmuCpu_pc(pCpu), timer[high].vector);
+            GBL_TEST_COMPARE(EvmuRam_readData(pRam, EVMU_ADDRESS_SFR_SP), 0x83);
+            GBL_TEST_COMPARE(EvmuRam_readData(pRam, marker), late);
+            const EvmuAddress innerPc = EvmuRam_viewStack(pRam, 1) |
+                                        (EvmuRam_viewStack(pRam, 0) << 8);
+            const EvmuAddress outerPc = EvmuRam_viewStack(pRam, 3) |
+                                        (EvmuRam_viewStack(pRam, 2) << 8);
+            GBL_TEST_COMPARE(innerPc, timer[low].vector + 2 * late);
+            GBL_TEST_COMPARE(outerPc, start + sizeof(program));
+        }
+    }
+
+    GBL_TEST_CASE_END;
+}
+
 GBL_TEST_CASE(timer0HighInterruptMasks) {
     EvmuDevice* pDevice = pFixture->pDevice;
     EvmuRam* pRam = pDevice->pRam;
@@ -714,6 +774,7 @@ GBL_TEST_REGISTER(baseTimerLateLocalEnable,
                   baseTimerSharedVectorReentry,
                   pconWritesDeferInterruptAcceptance,
                   nestedInterruptWaitsForBothPconWrites,
+                  highPriorityOverflowDuringEntry,
                   timer0HighInterruptMasks,
                   timerInterruptArbitration,
                   timer1SharedVectorReentry,

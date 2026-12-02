@@ -117,11 +117,16 @@ static EVMU_RESULT EvmuCpu_decode_(EvmuCpu* pSelf, const EvmuInstruction* pEncod
 
 static unsigned EvmuCpu_serviceInterrupt_(EvmuDevice* pDevice,
                                           EvmuIrqSelection selection) {
-    if(!EvmuPic__serviceIrq(pDevice->pPic, selection))
-        return 0;
-
-    const unsigned entryCycles = 2;
-    EvmuTimers__advance(pDevice->pTimers, entryCycles);
+    unsigned entryCycles = 0;
+    while(EvmuPic__serviceIrq(pDevice->pPic, selection)) {
+        // The return frame is already stacked. Sample a higher-priority
+        // request before the last entry cycle and before executing a vector
+        // instruction, just as at an ordinary instruction boundary.
+        EvmuTimers__advance(pDevice->pTimers, 1);
+        selection = EvmuPic__selectIrq(pDevice->pPic);
+        EvmuTimers__advance(pDevice->pTimers, 1);
+        entryCycles += 2;
+    }
     return entryCycles;
 }
 
