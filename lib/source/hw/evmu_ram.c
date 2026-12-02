@@ -354,6 +354,9 @@ EVMU_EXPORT EVMU_RESULT EvmuRam_writeData(EvmuRam* pSelf, EvmuAddress addr, Evmu
 
         if(!isRunning)
             pDev_->pTimers->baseTimer.counter = 0;
+        else if(wasRunning)
+            val = EvmuTimers__baseTimerIntervalWrite(pDevice->pTimers, prevVal, val,
+                                                   EVMU_CPU_(pDevice->pCpu)->timedStep);
 
         break;
     }

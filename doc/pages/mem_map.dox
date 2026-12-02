@@ -1524,6 +1524,8 @@ Controls the cycle for Base Timer Interrupt 1 source generation.</p>
 
 fBST: Input clock frequency
 
+<p>Changing the live BT1 period preserves the running count. A change that switches from a high divider tap to a low one sets BT1. The tap levels for a CPU write use the count before the write cycle completes.</p>
+
 <p><b>BTCR3 (bit 3): Base Timer Interrupt 1 Source Flag</b><br>
 This flag gets set any time the Base Timer Interrupt 1 source is generated at the cycle set with BTCR7 and BTCR5-4. When no interrupt is generated, the flag doesn't change.</p>
 

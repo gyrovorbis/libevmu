@@ -295,10 +295,50 @@ GBL_TEST_CASE(baseTimerReadSamplesAtInstructionStart) {
     GBL_TEST_CASE_END;
 }
 
+GBL_TEST_CASE(baseTimerLivePeriodWriteDetectsFallingTap) {
+    const struct {
+        EvmuWord initial;
+        EvmuWord instruction;
+        unsigned countBeforeWrite;
+        EvmuWord expected;
+    } cases[] = {
+        { 0x40, EVMU_OPCODE_SET1, 15, 0x50 },
+        { 0x40, EVMU_OPCODE_SET1, 16, 0x58 },
+        { 0x60, EVMU_OPCODE_SET1, 255, 0x70 },
+        { 0x60, EVMU_OPCODE_SET1, 256, 0x78 },
+        { 0x50, EVMU_OPCODE_SET1, 64, 0x50 }, // same selection
+        { 0x50, EVMU_OPCODE_CLR1, 64, 0x48 }, // high tap to low tap
+        { 0x50, EVMU_OPCODE_CLR1, 80, 0x40 }, // both taps high
+    };
+    EvmuCpu* pCpu = pFixture->pDevice->pCpu;
+
+    EvmuRam_setProgramSrc(pFixture->pRam, EVMU_PROGRAM_SRC_FLASH_BANK_0);
+    EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_IE, 0);
+    EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_ISL, 0xd0);
+    for(size_t i = 0; i < GBL_COUNT_OF(cases); ++i) {
+        // Bit 4 of BTCR at address 0x17f.
+        const EvmuWord bytes[] = { cases[i].instruction | 0x14, 0x7f };
+        size_t length = sizeof(bytes);
+        GBL_CTX_VERIFY_CALL(EvmuFlash_writeBytes(pFixture->pDevice->pFlash, 0, bytes, &length));
+
+        stepTimers_(pFixture->pDevice, 0);
+        EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_BTCR, 0);
+        EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_BTCR, cases[i].initial);
+        stepTimers_(pFixture->pDevice, cases[i].countBeforeWrite + 1);
+
+        EvmuCpu_setPc(pCpu, 0);
+        GBL_CTX_VERIFY_CALL(EvmuIBehavior_update(EVMU_IBEHAVIOR(pCpu), 1));
+        GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, EVMU_ADDRESS_SFR_BTCR), cases[i].expected);
+    }
+
+    GBL_TEST_CASE_END;
+}
+
 GBL_TEST_REGISTER(timer0LongModeRunGates,
                   timer0PrescalerRunsWhileStopped,
                   baseTimerSharesTimer0Prescaler,
                   baseTimerReadSamplesAtInstructionStart,
+                  baseTimerLivePeriodWriteDetectsFallingTap,
                   timer1LongModeClockRates,
                   timer1LongModeRunningReload,
                   timer1LongModeLowRunGate);

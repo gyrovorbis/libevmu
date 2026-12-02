@@ -80,6 +80,23 @@ static unsigned baseTimerInt1Rate_(EvmuWord btcr) {
     return 0u;
 }
 
+EvmuWord EvmuTimers__baseTimerIntervalWrite(EvmuTimers* pSelf,
+                                            EvmuWord previous,
+                                            EvmuWord value,
+                                            GblBool timedStep)
+{
+    const EvmuBaseTimer* pTimer = &EVMU_TIMERS_(pSelf)->baseTimer;
+    const unsigned count = timedStep ? pTimer->counterBeforeLastAdvance : pTimer->counter;
+    const unsigned oldTap = baseTimerInt1Rate_(previous) / 2;
+    const unsigned newTap = baseTimerInt1Rate_(value) / 2;
+
+    // A falling edge can come from switching the selected divider tap.
+    if((count & oldTap) && !(count & newTap))
+        value |= EVMU_SFR_BTCR_INT1_SRC_MASK;
+
+    return value;
+}
+
 static unsigned baseTimerTicksElapsed_(EvmuTimers* pSelf,
                                        EvmuDevice* pDevice,
                                        unsigned    cpuCycles,
@@ -199,6 +216,7 @@ static void EvmuTimers_updateBaseTimer_(EvmuTimers* pSelf, unsigned cycles, unsi
     EvmuRam_*    pRam    = pSelf_->pRam;
     EvmuDevice*  pDevice = EvmuPeripheral_device(EVMU_PERIPHERAL(pSelf));
     EvmuWord btcr = EvmuRam_readData(pDevice->pRam, EVMU_ADDRESS_SFR_BTCR);
+    pSelf_->baseTimer.counterBeforeLastAdvance = pSelf_->baseTimer.counter;
     const unsigned elapsed = baseTimerTicksElapsed_(pSelf, pDevice, cycles, prescalerTicks);
 
     if(!(btcr & EVMU_SFR_BTCR_OP_CTRL_MASK))
