@@ -31,6 +31,7 @@ GBL_DECLARE_STRUCT(EvmuTimer1) {
 GBL_DECLARE_STRUCT(EvmuBaseTimer) {
     uint16_t counter;
     uint16_t counterBeforeLastAdvance;
+    GblBool bt1EdgeThisAdvance;
     uint64_t tickRemainder;
     unsigned startDelayCycles;
 };

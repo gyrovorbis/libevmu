@@ -217,6 +217,7 @@ static void EvmuTimers_updateBaseTimer_(EvmuTimers* pSelf, unsigned cycles, unsi
     EvmuDevice*  pDevice = EvmuPeripheral_device(EVMU_PERIPHERAL(pSelf));
     EvmuWord btcr = EvmuRam_readData(pDevice->pRam, EVMU_ADDRESS_SFR_BTCR);
     pSelf_->baseTimer.counterBeforeLastAdvance = pSelf_->baseTimer.counter;
+    pSelf_->baseTimer.bt1EdgeThisAdvance = GBL_FALSE;
     const unsigned elapsed = baseTimerTicksElapsed_(pSelf, pDevice, cycles, prescalerTicks);
 
     if(!(btcr & EVMU_SFR_BTCR_OP_CTRL_MASK))
@@ -229,6 +230,7 @@ static void EvmuTimers_updateBaseTimer_(EvmuTimers* pSelf, unsigned cycles, unsi
         const unsigned int1Rate = baseTimerInt1Rate_(btcr);
 
         if(int1Rate && (currentCounter / int1Rate) < (nextCounter / int1Rate)) {
+            pSelf_->baseTimer.bt1EdgeThisAdvance = GBL_TRUE;
             pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_BTCR)] |= EVMU_SFR_BTCR_INT1_SRC_MASK;
             if(btcr & EVMU_SFR_BTCR_INT1_REQ_EN_MASK)
                 EvmuPic_raiseIrq(pDevice->pPic, EVMU_IRQ_EXT_INT3_TBASE);

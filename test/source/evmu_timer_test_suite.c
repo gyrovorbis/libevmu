@@ -334,11 +334,42 @@ GBL_TEST_CASE(baseTimerLivePeriodWriteDetectsFallingTap) {
     GBL_TEST_CASE_END;
 }
 
+GBL_TEST_CASE(baseTimerEdgeSurvivesConcurrentFlagClear) {
+    const EvmuWord bytes[] = { EVMU_OPCODE_CLR1 | 0x13, 0x7f }; // CLR1 BTCR,3
+    size_t length = sizeof(bytes);
+    EvmuCpu* pCpu = pFixture->pDevice->pCpu;
+    const EvmuWord run = EVMU_SFR_BTCR_OP_CTRL_MASK;
+    const EvmuWord bt1 = EVMU_SFR_BTCR_INT1_SRC_MASK;
+
+    EvmuRam_setProgramSrc(pFixture->pRam, EVMU_PROGRAM_SRC_FLASH_BANK_0);
+    EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_IE, 0);
+    EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_ISL, 0xd0);
+    GBL_CTX_VERIFY_CALL(EvmuFlash_writeBytes(pFixture->pDevice->pFlash, 0, bytes, &length));
+
+    for(unsigned count = 30; count <= 32; ++count) {
+        for(unsigned setBeforeClear = 0; setBeforeClear < 2; ++setBeforeClear) {
+            stepTimers_(pFixture->pDevice, 0);
+            EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_BTCR, 0);
+            EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_BTCR, run);
+            stepTimers_(pFixture->pDevice, count + 1);
+            EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_BTCR, run | (setBeforeClear ? bt1 : 0));
+
+            EvmuCpu_setPc(pCpu, 0);
+            GBL_CTX_VERIFY_CALL(EvmuIBehavior_update(EVMU_IBEHAVIOR(pCpu), 1));
+            GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, EVMU_ADDRESS_SFR_BTCR),
+                             run | (count == 31 ? bt1 : 0));
+        }
+    }
+
+    GBL_TEST_CASE_END;
+}
+
 GBL_TEST_REGISTER(timer0LongModeRunGates,
                   timer0PrescalerRunsWhileStopped,
                   baseTimerSharesTimer0Prescaler,
                   baseTimerReadSamplesAtInstructionStart,
                   baseTimerLivePeriodWriteDetectsFallingTap,
+                  baseTimerEdgeSurvivesConcurrentFlagClear,
                   timer1LongModeClockRates,
                   timer1LongModeRunningReload,
                   timer1LongModeLowRunGate);
