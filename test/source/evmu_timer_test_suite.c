@@ -364,39 +364,56 @@ GBL_TEST_CASE(baseTimerEdgeSurvivesConcurrentFlagClear) {
     GBL_TEST_CASE_END;
 }
 
-GBL_TEST_CASE(timer0BitBranchSamplesBeforeFinalCycle) {
+GBL_TEST_CASE(timerBitBranchesSampleBeforeFinalCycle) {
+    const struct {
+        EvmuAddress control;
+        EvmuAddress reload;
+        EvmuAddress observed;
+        EvmuWord seed;
+        unsigned bit;
+    } timers[] = {
+        { EVMU_ADDRESS_SFR_T0CNT, EVMU_ADDRESS_SFR_T0LR, EVMU_ADDRESS_SFR_T0CNT, 0xfe, 1 },
+        { EVMU_ADDRESS_SFR_T1CNT, EVMU_ADDRESS_SFR_T1LR, EVMU_ADDRESS_SFR_T1L,   0x7e, 7 },
+    };
     const struct {
         EvmuWord opcode;
         unsigned nextWhenClear;
         unsigned nextWhenSet;
-    } cases[] = {
+    } branches[] = {
         { EVMU_OPCODE_BP, 3, 4 },
         { EVMU_OPCODE_BN, 4, 3 },
     };
     EvmuCpu* pCpu = pFixture->pDevice->pCpu;
-    const EvmuWord run = EVMU_SFR_T0CNT_P0LRUN_MASK;
-    const EvmuWord overflow = EVMU_SFR_T0CNT_T0LOVF_MASK;
 
     EvmuRam_setProgramSrc(pFixture->pRam, EVMU_PROGRAM_SRC_FLASH_BANK_0);
     EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_IE, 0);
-    for(size_t i = 0; i < GBL_COUNT_OF(cases); ++i) {
-        const EvmuWord bytes[] = { cases[i].opcode | 0x11, 0x10, 1 }; // T0CNT,1,+1
-        size_t length = sizeof(bytes);
-        GBL_CTX_VERIFY_CALL(EvmuFlash_writeBytes(pFixture->pDevice->pFlash, 0, bytes, &length));
+    for(size_t timer = 0; timer < GBL_COUNT_OF(timers); ++timer) {
+        const EvmuAddress observed = timers[timer].observed;
+        const EvmuWord mask = 1u << timers[timer].bit;
 
-        for(unsigned wrapOnFirstCycle = 0; wrapOnFirstCycle < 2; ++wrapOnFirstCycle) {
-            EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_T0CNT, 0);
-            EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_T0PRR, 0xff);
-            EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_T0LR, 0xfe);
-            EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_T0CNT, run);
-            stepTimers_(pFixture->pDevice, 1 + wrapOnFirstCycle);
-            GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, EVMU_ADDRESS_SFR_T0CNT), run);
+        for(size_t branch = 0; branch < GBL_COUNT_OF(branches); ++branch) {
+            const EvmuWord bytes[] = {
+                branches[branch].opcode | 0x10 | timers[timer].bit,
+                observed & 0xff,
+                1,
+            };
+            size_t length = sizeof(bytes);
+            GBL_CTX_VERIFY_CALL(EvmuFlash_writeBytes(pFixture->pDevice->pFlash, 0, bytes, &length));
 
-            EvmuCpu_setPc(pCpu, 0);
-            GBL_CTX_VERIFY_CALL(EvmuIBehavior_update(EVMU_IBEHAVIOR(pCpu), 1));
-            GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, EVMU_ADDRESS_SFR_T0CNT), run | overflow);
-            GBL_TEST_COMPARE(EvmuCpu_pc(pCpu),
-                             wrapOnFirstCycle ? cases[i].nextWhenSet : cases[i].nextWhenClear);
+            for(unsigned changesOnFirstCycle = 0; changesOnFirstCycle < 2; ++changesOnFirstCycle) {
+                EvmuRam_writeData(pFixture->pRam, timers[timer].control, 0);
+                EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_T0PRR, 0xff);
+                EvmuRam_writeData(pFixture->pRam, timers[timer].reload, timers[timer].seed);
+                EvmuRam_writeData(pFixture->pRam, timers[timer].control, 0x40);
+                stepTimers_(pFixture->pDevice, 1 + changesOnFirstCycle);
+                GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, observed) & mask, 0);
+
+                EvmuCpu_setPc(pCpu, 0);
+                GBL_CTX_VERIFY_CALL(EvmuIBehavior_update(EVMU_IBEHAVIOR(pCpu), 1));
+                GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, observed) & mask, mask);
+                GBL_TEST_COMPARE(EvmuCpu_pc(pCpu), changesOnFirstCycle ?
+                                 branches[branch].nextWhenSet : branches[branch].nextWhenClear);
+            }
         }
     }
 
@@ -405,7 +422,7 @@ GBL_TEST_CASE(timer0BitBranchSamplesBeforeFinalCycle) {
 
 GBL_TEST_REGISTER(timer0LongModeRunGates,
                   timer0PrescalerRunsWhileStopped,
-                  timer0BitBranchSamplesBeforeFinalCycle,
+                  timerBitBranchesSampleBeforeFinalCycle,
                   baseTimerSharesTimer0Prescaler,
                   baseTimerReadSamplesAtInstructionStart,
                   baseTimerLivePeriodWriteDetectsFallingTap,

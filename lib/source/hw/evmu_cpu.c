@@ -162,9 +162,10 @@ static EVMU_RESULT EvmuCpu_runNext_(EvmuCpu* pSelf) {
         pSelf_->stepCycles = pSelf_->curInstr.pFormat->cc;
         if(pSelf_->stepCycles > 1)
             EvmuTimers__advance(pDevice->pTimers, pSelf_->stepCycles - 1);
-        // T0CNT bit tests see the state before the final branch cycle.
-        if(bitBranch && pInstr->operands.direct == EVMU_ADDRESS_SFR_T0CNT)
-            pSelf_->t0cntBeforeFinalCycle = EvmuRam_readData(pRam, EVMU_ADDRESS_SFR_T0CNT);
+        // T0CNT and T1L bit tests see the state before the final branch cycle.
+        if(bitBranch && (pInstr->operands.direct == EVMU_ADDRESS_SFR_T0CNT ||
+                         pInstr->operands.direct == EVMU_ADDRESS_SFR_T1L))
+            pSelf_->timerBeforeFinalCycle = EvmuRam_readData(pRam, pInstr->operands.direct);
         selection = EvmuPic__selectIrq(pPic);
         EvmuTimers__advance(pDevice->pTimers, 1);
     }
@@ -205,8 +206,8 @@ static  EVMU_RESULT EvmuCpu_execute_(EvmuCpu* pSelf, const EvmuDecodedInstructio
 #define READ(ADDR)              EvmuRam_readData(pRam, ADDR)
 #define READ_TIMED_BTCR(ADDR)   ((pSelf_->timedStep && (ADDR) == SFR(BTCR))? \
                                  pSelf_->btcrAtInstructionStart : READ(ADDR))
-#define READ_TIMED_BIT(ADDR)    ((pSelf_->timedStep && (ADDR) == SFR(T0CNT))? \
-                                 pSelf_->t0cntBeforeFinalCycle : READ_TIMED_BTCR(ADDR))
+#define READ_TIMED_BIT(ADDR)    ((pSelf_->timedStep && ((ADDR) == SFR(T0CNT) || (ADDR) == SFR(T1L)))? \
+                                 pSelf_->timerBeforeFinalCycle : READ_TIMED_BTCR(ADDR))
 #define READ_LATCH(ADDR)        EvmuRam_readDataLatch(pRam, ADDR)
 #define WRITE(ADDR, VAL)        EvmuRam_writeData(pRam, ADDR, VAL)
 #define READ_EXT(ADDR)          EvmuRam_readProgram(pRam, ADDR)
