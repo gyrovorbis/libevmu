@@ -36,6 +36,7 @@ typedef struct EvmuCpu_ {
     uint16_t        pc;
     GblBool         timedStep;
     unsigned        stepCycles;
+    EvmuWord        btcrAtInstructionStart;
 
     struct {
         EvmuInstruction                 encoded;

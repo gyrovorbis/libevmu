@@ -2,6 +2,7 @@
 #include <gimbal/test/gimbal_test_macros.h>
 #include <evmu/hw/evmu_address_space.h>
 #include <evmu/hw/evmu_device.h>
+#include <evmu/hw/evmu_flash.h>
 #include <evmu/hw/evmu_isa.h>
 #include <evmu/hw/evmu_sfr.h>
 #include "../../lib/source/hw/evmu_cpu_.h"
@@ -247,9 +248,57 @@ GBL_TEST_CASE(baseTimerSharesTimer0Prescaler) {
     GBL_TEST_CASE_END;
 }
 
+GBL_TEST_CASE(baseTimerReadSamplesAtInstructionStart) {
+    const struct {
+        EvmuWord bytes[3];
+        size_t length;
+        unsigned nextWhenClear;
+        unsigned nextWhenSet;
+    } cases[] = {
+        { { EVMU_OPCODE_LD | 1,       0x7f, 0 }, 2, 2, 2 }, // LD BTCR
+        { { EVMU_OPCODE_BP | 0x13,    0x7f, 1 }, 3, 3, 4 }, // BP BTCR,3,+1
+        { { EVMU_OPCODE_BN | 0x13,    0x7f, 1 }, 3, 4, 3 }, // BN BTCR,3,+1
+    };
+    EvmuCpu* pCpu = pFixture->pDevice->pCpu;
+    const EvmuWord run = EVMU_SFR_BTCR_OP_CTRL_MASK;
+    const EvmuWord bt1 = EVMU_SFR_BTCR_INT1_SRC_MASK;
+
+    EvmuRam_setProgramSrc(pFixture->pRam, EVMU_PROGRAM_SRC_FLASH_BANK_0);
+    EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_IE, 0);
+    EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_ISL, 0xd0);
+    for(size_t i = 0; i < GBL_COUNT_OF(cases); ++i) {
+        size_t length = cases[i].length;
+        GBL_CTX_VERIFY_CALL(EvmuFlash_writeBytes(pFixture->pDevice->pFlash, 0, cases[i].bytes, &length));
+
+        for(unsigned setBeforeRead = 0; setBeforeRead < 2; ++setBeforeRead) {
+            stepTimers_(pFixture->pDevice, 0);
+            EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_BTCR, 0);
+            EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_BTCR, run);
+            stepTimers_(pFixture->pDevice, 32 + setBeforeRead);
+            GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, EVMU_ADDRESS_SFR_BTCR),
+                             run | (setBeforeRead ? bt1 : 0));
+
+            EvmuCpu_setPc(pCpu, 0);
+            GBL_CTX_VERIFY_CALL(EvmuIBehavior_update(EVMU_IBEHAVIOR(pCpu), 1));
+
+            // The flag can rise while the instruction runs without changing
+            // the operand it read at the start.
+            GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, EVMU_ADDRESS_SFR_BTCR), run | bt1);
+            GBL_TEST_COMPARE(EvmuCpu_pc(pCpu),
+                             setBeforeRead ? cases[i].nextWhenSet : cases[i].nextWhenClear);
+            if(cases[i].length == 2)
+                GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, EVMU_ADDRESS_SFR_ACC),
+                                 run | (setBeforeRead ? bt1 : 0));
+        }
+    }
+
+    GBL_TEST_CASE_END;
+}
+
 GBL_TEST_REGISTER(timer0LongModeRunGates,
                   timer0PrescalerRunsWhileStopped,
                   baseTimerSharesTimer0Prescaler,
+                  baseTimerReadSamplesAtInstructionStart,
                   timer1LongModeClockRates,
                   timer1LongModeRunningReload,
                   timer1LongModeLowRunGate);
