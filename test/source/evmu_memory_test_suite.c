@@ -115,6 +115,21 @@ GBL_RESULT EvmuRamTestSuite_extChange_(GblTestSuite* pSelf, GblContext* pCtx) {
 
     GBL_CTX_END();
 }
+
+static GBL_RESULT EvmuRamTestSuite_extReservedReadback_(GblTestSuite* pSelf, GblContext* pCtx) {
+    GBL_CTX_BEGIN(pCtx);
+
+    EvmuRamTestSuite_* pSelf_ = EVMU_RAM_TEST_SUITE_(pSelf);
+    EvmuRam* pRam = pSelf_->pRam;
+
+    GBL_CTX_VERIFY_CALL(EvmuRam_setProgramSrc(pRam, EVMU_PROGRAM_SRC_FLASH_BANK_0));
+    // Set bit 3 as the firmware does before running the game from flash.
+    GBL_CTX_VERIFY_CALL(EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_EXT, 0x09));
+    GBL_TEST_COMPARE(EvmuRam_readData(pRam, EVMU_ADDRESS_SFR_EXT), 0xf9);
+    GBL_TEST_COMPARE(EvmuRam_readDataLatch(pRam, EVMU_ADDRESS_SFR_EXT), 0x09);
+
+    GBL_CTX_END();
+}
 #if 0
 static EVMU_RESULT setIrbk_(EvmuRam* pSelf, GblBool irbk0, GblBool irbk1) {
     EvmuWord psw = EvmuRam_readData(pSelf, EVMU_ADDRESS_SFR_PSW);
@@ -426,6 +441,7 @@ GBL_EXPORT GblType EvmuRamTestSuite_type(void) {
         { "writeProgramInvalid",   EvmuRamTestSuite_writeProgramInvalid_   },
         { "ramBankChange",         EvmuRamTestSuite_ramBankChange_         },
         { "extChanged",            EvmuRamTestSuite_extChange_             },
+        { "extReservedReadback",   EvmuRamTestSuite_extReservedReadback_   },
         { "wramReadInvalid",       EvmuRamTestSuite_wramReadInvalid_       },
         { "wramRead",              EvmuRamTestSuite_wramRead_              },
         { "wramWriteInvalid",      EvmuRamTestSuite_writeIntInvalid_       },
