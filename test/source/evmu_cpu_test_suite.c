@@ -1624,22 +1624,32 @@ GBL_TEST_CASE(div) {
 
     GBL_TEST_CALL(testPswFlags_(pSelf, GBL_FALSE, GBL_TRUE, GBL_FALSE));
 
-    // Case 3
-    EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_PSW, 0xc0);
-    EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_ACC, 0x7);
-    EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_C,   0x10);
-    EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_B,   0x0);
+    // Zero divisor: preserve AC, return FFFF, and copy the old low byte to B.
+    static const struct {
+        EvmuWord acc;
+        EvmuWord low;
+        GblBool auxiliaryCarry;
+    } zeroCases[] = {
+        { 0xa5, 0x5a, GBL_TRUE },
+        { 0x80, 0x01, GBL_FALSE },
+        { 0xff, 0xff, GBL_TRUE }
+    };
+    const EvmuDecodedInstruction div = { .opcode = EVMU_OPCODE_DIV };
+    for(size_t i = 0; i < sizeof(zeroCases) / sizeof(zeroCases[0]); ++i) {
+        EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_PSW,
+                          EVMU_SFR_PSW_CY_MASK |
+                          (zeroCases[i].auxiliaryCarry ? EVMU_SFR_PSW_AC_MASK : 0));
+        EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_ACC, zeroCases[i].acc);
+        EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_C, zeroCases[i].low);
+        EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_B, 0);
 
-    GBL_TEST_CALL(EvmuCpu_execute(pFixture->pDevice->pCpu,
-                                  &(const EvmuDecodedInstruction) {
-                                      .opcode = EVMU_OPCODE_DIV
-                                  }));
+        GBL_TEST_CALL(EvmuCpu_execute(pFixture->pDevice->pCpu, &div));
 
-    GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, EVMU_ADDRESS_SFR_ACC), 0xff);
-    GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, EVMU_ADDRESS_SFR_C),   0x10);
-    GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, EVMU_ADDRESS_SFR_B),   0x00);
-
-    GBL_TEST_CALL(testPswFlags_(pSelf, GBL_FALSE, GBL_TRUE, GBL_TRUE));
+        GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, EVMU_ADDRESS_SFR_ACC), 0xff);
+        GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, EVMU_ADDRESS_SFR_C), 0xff);
+        GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, EVMU_ADDRESS_SFR_B), zeroCases[i].low);
+        GBL_TEST_CALL(testPswFlags_(pSelf, GBL_FALSE, zeroCases[i].auxiliaryCarry, GBL_TRUE));
+    }
 
     GBL_TEST_CASE_END;
 }
@@ -2399,6 +2409,23 @@ GBL_TEST_CASE(ldc) {
                                   }));
 
     GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, EVMU_ADDRESS_SFR_ACC), 0x77);
+
+    // FFFF + 1 and FFFF + 2 wrap to two distinct bytes in flash bank 0.
+    const EvmuDecodedInstruction ldc = { .opcode = EVMU_OPCODE_LDC };
+    const EvmuWord wrappedValues[] = { 0x2c, 0x80 };
+    EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_TRH, 0xff);
+    EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_TRL, 0xff);
+    for(size_t i = 0; i < sizeof(wrappedValues); ++i) {
+        EvmuRam_writeProgram(pFixture->pRam, i, wrappedValues[i]);
+        EvmuRam_writeProgram(pFixture->pRam, EVMU_FLASH_BANK_SIZE + i, 0x5a);
+        EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_ACC, i + 1);
+
+        GBL_TEST_CALL(EvmuCpu_execute(pFixture->pDevice->pCpu, &ldc));
+
+        GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, EVMU_ADDRESS_SFR_ACC), wrappedValues[i]);
+        GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, EVMU_ADDRESS_SFR_TRH), 0xff);
+        GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, EVMU_ADDRESS_SFR_TRL), 0xff);
+    }
 
     EvmuRam_setProgramSrc(pFixture->pRam, EVMU_PROGRAM_SRC_ROM);
     EvmuRam_writeProgram(pFixture->pRam, 0x123, 0x33);

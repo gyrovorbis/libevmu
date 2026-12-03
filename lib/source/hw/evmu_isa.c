@@ -251,7 +251,7 @@ static const EvmuInstructionFormat opcodeMap_[EVMU_OPCODE_MAP_SIZE] = {
     },
     [EVMU_OPCODE_DIV] = {
         "DIV",
-        "Perform a division. The ACC and C registers together form a 16-bit operand (ACC being the high 8 bits, and C being the low 8 bits) which is divided by the contents of the B register. The result is a 16-bit quotient that is stored in ACC and C (the high 8 bits in ACC, and the low 8 bits in C), and an 8-bit remainder that is stored in B. CY is cleared, and OV is set if the divisor is zero, otherwise cleared. AC is not affected.",
+        "Perform a division. The ACC and C registers together form a 16-bit operand (ACC being the high 8 bits, and C being the low 8 bits) which is divided by the contents of the B register. The result is a 16-bit quotient that is stored in ACC and C (the high 8 bits in ACC, and the low 8 bits in C), and an 8-bit remainder that is stored in B. If the divisor is zero, ACC and C become FF and B receives the original C. CY is cleared, and OV is set if the divisor is zero, otherwise cleared. AC is not affected.",
         EVMU_OPCODE_DIV,
         8,
         EVMU_ISA_ARG_FORMAT_PACK(EVMU_ISA_ARG_TYPE_NONE),
@@ -647,7 +647,7 @@ static const EvmuInstructionFormat opcodeMap_[EVMU_OPCODE_MAP_SIZE] = {
     },
     [EVMU_OPCODE_LDC] = {
         "LDC",
-        "Load a constant from ROM space into the ACC register. The ROM address is formed by adding the old value of ACC to the contents of the TRH and TRL registers viewed as a 16-bit value (TRH being the upper 8 bits, and TRL being the lower 8 bits). No PSW flags are affected.",
+        "Load a constant from ROM space into the ACC register. The ROM address is formed by adding the old value of ACC to the contents of the TRH and TRL registers viewed as a 16-bit value (TRH being the upper 8 bits, and TRL being the lower 8 bits). The sum wraps to 16 bits within the current program bank. No PSW flags are affected.",
         EVMU_OPCODE_LDC,
         8,
         EVMU_ISA_ARG_FORMAT_PACK(EVMU_ISA_ARG_TYPE_NONE),

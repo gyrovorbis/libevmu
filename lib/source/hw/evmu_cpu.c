@@ -362,6 +362,8 @@ static  EVMU_RESULT EvmuCpu_execute_(EvmuCpu* pSelf, const EvmuDecodedInstructio
             WRITE(SFR(C), quotient & 0xff);
             WRITE(SFR(ACC), (quotient & 0xff00) >> 8);
         } else {
+            WRITE(SFR(B), READ(SFR(C)));
+            WRITE(SFR(C), 0xff);
             WRITE(SFR(ACC), 0xff);
         }
 
@@ -538,8 +540,8 @@ static  EVMU_RESULT EvmuCpu_execute_(EvmuCpu* pSelf, const EvmuDecodedInstructio
         break;
     }
     case EVMU_OPCODE_LDC: {//Load from IMEM (flash/rom) not ROM?
-        EvmuAddress address =   READ(SFR(ACC));
-        address             +=  (READ(SFR(TRL)) | READ(SFR(TRH)) << 8u);
+        const unsigned table = READ(SFR(TRL)) | (READ(SFR(TRH)) << 8u);
+        EvmuAddress address = (uint16_t)(table + READ(SFR(ACC)));
         if(EvmuRam_programSrc(pRam) == EVMU_PROGRAM_SRC_FLASH_BANK_1)
             address += EVMU_FLASH_BANK_SIZE;
         WRITE(SFR(ACC), READ_EXT(address));

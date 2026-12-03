@@ -247,7 +247,14 @@ Mnemonic|Encoding|Cycles
 MUL     |00110000|7
 
 \subsection div DIV
-The 16-bit operand formed by the value of ACC being the high 8-bits and the value of C being the low 8-bits is divided by the contents of the B register. The resulting 16-bit quotient has its high byte stored within ACC and its low byte within C. The remainder is stored within B. CY is cleared. OV is set if the divisor is zero; otherwise, it is cleared.
+Divides the unsigned 16-bit value in ACC:C by B. For a nonzero
+divisor, ACC receives the high byte of the quotient, C receives its low
+byte, and B receives the remainder. When B is zero, ACC and C both
+become `FF` and B receives the original value of C.
+
+CY is cleared. OV is set for a zero divisor and cleared otherwise.
+AC is unchanged.
+
 Mnemonic|Encoding|Cycles
 --------|--------|------
 DIV     |01000000|7
@@ -324,7 +331,11 @@ Mnemonic                          |Encoding                                     
 <a id="mov_ind">MOV \#i8, \@Rj</a>|001001[i1][i0] [i7][i6][i5][i4][i3][i2][i1][i0]                              |1
 
 \subsection ldc LDC
-Loads a value from instruction space into the ACC register. The source address is calculated by adding ACC to the 16-bit table register value (TRH being the high byte, TRL being the low byte). No PSW flags are modified
+Adds the unsigned value in ACC to the 16-bit table address in TRH:TRL.
+The sum wraps from `FFFF` to `0000` within the current instruction bank.
+The byte at that address is loaded into ACC. TRH and TRL are unchanged.
+CY, AC, and OV are unchanged. P reflects the new value of ACC.
+
 Mnemonic|Encoding|Cycles
 --------|--------|------
 LDC     |11000001|2
