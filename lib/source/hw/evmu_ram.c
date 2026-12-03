@@ -221,27 +221,23 @@ EVMU_EXPORT EVMU_RESULT EvmuRam_writeData(EvmuRam* pSelf, EvmuAddress addr, Evmu
         val &= 0x1;
         break;
     case EVMU_ADDRESS_SFR_EXT: {
-#if 1
-        //changing CPU mode (change imem between BIOS in rom and APP in flash)
-        const EvmuWord mode = val & 0x1;
-        if((pSelf_->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_EXT)]&0x1) != mode) {
+        const EvmuWord mode = val & 1;
+        if((pSelf_->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_EXT)] & 1) != mode) {
+            EvmuWord* pProgram = mode ? pSelf_->pFlash->pStorage->pData
+                                     : pSelf_->pRom->pStorage->pData;
             const EvmuAddress pc = EvmuCpu_pc(pDevice->pCpu);
-
-            //next instr must be JMPF, do it now, since imem is changing
-            //if(pc > 0xfffd || pSelf_->pExt[pc] != OPCODE_JMPF) {
-               // GBL_CTX_WARN("Attempt to change EXT ROM source at invalid PC or without JMPF!");
-           // } else {
-            if(pSelf_->pExt[pc] == EVMU_OPCODE_JMPF) {
-
-
-                EvmuCpu_setPc(pDevice->pCpu, (pSelf_->pExt[pc+1]<<8) | pSelf_->pExt[pc+2]);
+            if(pDev_->pCpu->executingInstruction &&
+               pc <= EVMU_ROM_SIZE - 3 &&
+               pSelf_->pExt[pc] == EVMU_OPCODE_JMPF) {
+                // The transfer instruction is fetched from the old program bank.
+                pSelf_->pExtAfterJump = pProgram;
+                pSelf_->extJumpPc = pc;
+            } else {
+                pSelf_->pExt = pProgram;
+                pSelf_->pExtAfterJump = NULL;
             }
-
-            if(!mode) pSelf_->pExt = pSelf_->pRom->pStorage->pData;
-            else pSelf_->pExt = pSelf_->pFlash->pStorage->pData;
         }
         break;
-#endif
     }
     case EVMU_ADDRESS_SFR_XBNK:{ //changing XRAM bank
         if( pSelf_->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_XBNK)] != val /*&&
@@ -451,6 +447,10 @@ EVMU_EXPORT EVMU_RESULT EvmuRam_setProgramSrc(EvmuRam* pSelf, EVMU_PROGRAM_SRC s
 
     EvmuRam_* pSelf_ = EVMU_RAM_(pSelf);
     EvmuRam_writeData(pSelf, EVMU_ADDRESS_SFR_EXT, src);
+    if(pSelf_->pExtAfterJump) {
+        pSelf_->pExt = pSelf_->pExtAfterJump;
+        pSelf_->pExtAfterJump = NULL;
+    }
 /*
     switch(src) {
     case EVMU_PROGRAM_SRC__FLASH_BANK_1:
@@ -605,6 +605,7 @@ static GBL_RESULT EvmuRam_reset_(EvmuIBehavior* pSelf) {
     memset(pDevice_->pRam->ram, 0, EVMU_ADDRESS_SEGMENT_RAM_SIZE*EVMU_ADDRESS_SEGMENT_RAM_BANKS);
     memset(pDevice_->pRam->sfr, 0, EVMU_ADDRESS_SEGMENT_SFR_SIZE);
     memset(pDevice_->pRam->xram, 0, EVMU_ADDRESS_SEGMENT_XRAM_SIZE*EVMU_ADDRESS_SEGMENT_XRAM_BANKS);
+    pDevice_->pRam->pExtAfterJump = NULL;
 
 
     pDevice_->pRam->pIntMap[EVMU_RAM__INT_SEGMENT_XRAM_]       = pDevice_->pRam->xram[EVMU_XRAM_BANK_LCD_TOP];

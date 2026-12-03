@@ -46,6 +46,8 @@ typedef struct EvmuRam_ {
     EvmuWord* pIntMap [EVMU_RAM__INT_SEGMENT_COUNT_];                //contiguous RAM address space
     // Memory-Map for current external BUS address space
     EvmuWord* pExt;
+    EvmuWord* pExtAfterJump;
+    EvmuAddress extJumpPc;
 } EvmuRam_;
 
 GBL_DECLS_END
