@@ -2410,6 +2410,23 @@ GBL_TEST_CASE(ldc) {
 
     GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, EVMU_ADDRESS_SFR_ACC), 0x77);
 
+    // FFFF + 1 and FFFF + 2 wrap to two distinct bytes in flash bank 0.
+    const EvmuDecodedInstruction ldc = { .opcode = EVMU_OPCODE_LDC };
+    const EvmuWord wrappedValues[] = { 0x2c, 0x80 };
+    EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_TRH, 0xff);
+    EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_TRL, 0xff);
+    for(size_t i = 0; i < sizeof(wrappedValues); ++i) {
+        EvmuRam_writeProgram(pFixture->pRam, i, wrappedValues[i]);
+        EvmuRam_writeProgram(pFixture->pRam, EVMU_FLASH_BANK_SIZE + i, 0x5a);
+        EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_ACC, i + 1);
+
+        GBL_TEST_CALL(EvmuCpu_execute(pFixture->pDevice->pCpu, &ldc));
+
+        GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, EVMU_ADDRESS_SFR_ACC), wrappedValues[i]);
+        GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, EVMU_ADDRESS_SFR_TRH), 0xff);
+        GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, EVMU_ADDRESS_SFR_TRL), 0xff);
+    }
+
     EvmuRam_setProgramSrc(pFixture->pRam, EVMU_PROGRAM_SRC_ROM);
     EvmuRam_writeProgram(pFixture->pRam, 0x123, 0x33);
 
