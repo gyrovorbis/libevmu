@@ -59,6 +59,9 @@ EVMU_EXPORT EvmuWord EvmuRam_readDataLatch(const EvmuRam* pSelf, EvmuAddress add
     case EVMU_ADDRESS_SFR_P3:
     case EVMU_ADDRESS_SFR_P7:
         return pSelf_->pIntMap[addr/EVMU_RAM__INT_SEGMENT_SIZE_][addr%EVMU_RAM__INT_SEGMENT_SIZE_];
+    case EVMU_ADDRESS_SFR_EXT:
+        // Keep the reserved readback bits out of read-modify-write data.
+        return pSelf_->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_EXT)];
     default:
         return EvmuRam_readData(pSelf, addr); //fall through to memory for non-latch data
     }
@@ -124,6 +127,10 @@ EVMU_EXPORT EvmuWord EvmuRam_readData(const EvmuRam* pSelf, EvmuAddress addr) {
         value = pDev_->pTimers->timer1.base.tl; GBL_CTX_DONE();
     case EVMU_ADDRESS_SFR_T1H:
         value = pDev_->pTimers->timer1.base.th; GBL_CTX_DONE();
+    case EVMU_ADDRESS_SFR_EXT:
+        // VMD-40 marks the upper four bits as nonexistent.
+        value = pSelf_->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_EXT)] | 0xf0;
+        GBL_CTX_DONE();
     case EVMU_ADDRESS_SFR_VRMAD2:
         value = 0xfe|(pSelf_->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_VRMAD2)]&0x1);
         GBL_CTX_DONE();

@@ -755,6 +755,8 @@ Sets the priority for Internal Interrupt Source 2 and Timer 0 Low overflow inter
 
 \subsection ext [0x10D] EXT: External Memory Control
 <p>Controls the source and base address of ROM memory space accesses.</p>
+<p>Bits 7–4 read as 1. The normal firmware-launched flash state reads as
+`F9`.</p>
 \warning
 This register was intentionally left undocumented in the hardware documentation
 and was never meant to be modified directly. You are meant to use the CHANGE macro instruction, which manages this register for you.
