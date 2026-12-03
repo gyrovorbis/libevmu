@@ -291,7 +291,10 @@ static const EvmuInstructionFormat opcodeMap_[EVMU_OPCODE_MAP_SIZE] = {
     },
     [EVMU_OPCODE_BPC ... EVMU_OPCODE_BPC + 0x7] = {
         "BPC d9, b3, r8",
-        "If the specified bit of the operand is set, clear the bit and branch. See BR for address calculation. No PSW flags are affected.",
+        "If the specified bit of the operand is set, clear the bit and branch. "
+        "With VTRBF auto-increment enabled, BPC tests the starting WRAM byte "
+        "and advances twice on either path. A taken branch clears the bit in "
+        "the following byte. See BR for address calculation. No PSW flags are affected.",
         EVMU_OPCODE_BPC,
         5,
         EVMU_ISA_ARG_FORMAT_PACK(EVMU_ISA_ARG_TYPE_BIT_3, EVMU_ISA_ARG_TYPE_DIRECT_9, EVMU_ISA_ARG_TYPE_RELATIVE_8),
@@ -341,7 +344,10 @@ static const EvmuInstructionFormat opcodeMap_[EVMU_OPCODE_MAP_SIZE] = {
     },
     [EVMU_OPCODE_BPC + 0x10 ... EVMU_OPCODE_BPC + 0x17] = {
         "BPC d9, b3, r8",
-        "If the specified bit of the operand is set, clear the bit and branch. See BR for address calculation. No PSW flags are affected.",
+        "If the specified bit of the operand is set, clear the bit and branch. "
+        "With VTRBF auto-increment enabled, BPC tests the starting WRAM byte "
+        "and advances twice on either path. A taken branch clears the bit in "
+        "the following byte. See BR for address calculation. No PSW flags are affected.",
         EVMU_OPCODE_BPC,
         5,
         EVMU_ISA_ARG_FORMAT_PACK(EVMU_ISA_ARG_TYPE_BIT_3, EVMU_ISA_ARG_TYPE_DIRECT_9, EVMU_ISA_ARG_TYPE_RELATIVE_8),

@@ -1416,10 +1416,12 @@ reset. The MPLSW/MPLSTA names are probably swapped.
 <p><b>INCE (bit 4): VTRBF Address Counter Automatic Increment</b><br>
 This bit controls whether the VRMAD address (formed by VRMAD1 and VRMAD2) is auto-incremented when accessing VTRBF.</p>
 
-<p>When set to 1, both reads and writes use the current address, then increment the full 9-bit
-VRMAD cursor. For example, successive accesses starting at `0x0FF` use `0x0FF` and `0x100`
-and leave the cursor at `0x101`. An access at `0x1FF` advances the cursor to `0x000`.
-With INCE clear, reads and writes leave the cursor unchanged.</p>
+<p>With INCE set, a single-byte load or store uses the current address
+and then increments the full 9-bit VRMAD cursor. For example, successive
+loads starting at `0x0FF` use `0x0FF` and `0x100` and leave the cursor
+at `0x101`. A load or store at `0x1FF` advances the cursor to `0x000`.
+With INCE clear, the cursor stays at the same address. See \ref vtrbf "VTRBF"
+for instructions that both read and write the buffer.</p>
 
 <p><b>SIOSEL (bit 1): Port 1 Use Select Control</b><br>
 Configures the P1 port (P10 to P15).</p>
@@ -1456,8 +1458,13 @@ Bits 7–1 are outside the address.</p>
 \subsection vtrbf [0x166] VTRBF: Send/Receive Buffer
 <p>Used as the data buffer for reading and writing to WRAM at the address specified by VRMAD.</p>
 
-<p>A CPU read or write transfers one byte at the current WRAM address.
-The \ref vsel "VSEL.INCE" bit controls what happens to the cursor after the access.</p>
+<p>A CPU load or store transfers one byte at the current WRAM address.
+The \ref vsel "VSEL.INCE" bit controls whether the cursor advances.</p>
+
+<p>Read-modify-write instructions such as INC, DEC, DBNZ, XCH, SET1, CLR1,
+and NOT1 read and update the same WRAM byte. With INCE set, the cursor
+advances once after the update, even when the byte value is unchanged.
+\ref bpc "BPC" has its own behavior and advances twice with INCE set.</p>
 
 See also Sega's [VMU Hardware Manual, VMD-140–141](https://dreamcast.wiki/wiki/images/a/ab/VMU.pdf#page=308).
 
