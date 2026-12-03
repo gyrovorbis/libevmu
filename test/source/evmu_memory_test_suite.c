@@ -259,6 +259,107 @@ GBL_RESULT EvmuRamTestSuite_wramBankBitChange_(GblTestSuite* pSelf, GblContext* 
     GBL_CTX_END();
 }
 
+GBL_RESULT EvmuRamTestSuite_wramReadModifyWrite_(GblTestSuite* pSelf, GblContext* pCtx) {
+    GBL_CTX_BEGIN(pCtx);
+
+    EvmuRamTestSuite_* pSelf_ = EVMU_RAM_TEST_SUITE_(pSelf);
+    EvmuRam* pRam = pSelf_->pRam;
+    EvmuWram* pWram = pSelf_->pWram;
+    const EvmuWord vsel = EvmuRam_readData(pRam, EVMU_ADDRESS_SFR_VSEL);
+    static const struct {
+        EvmuWord opcode;
+        EvmuWord start;
+        EvmuWord expected;
+        EvmuWord bit;
+    } cases[] = {
+        { EVMU_OPCODE_INC,  0xa5, 0xa6, 0 },
+        { EVMU_OPCODE_DEC,  0xa5, 0xa4, 0 },
+        { EVMU_OPCODE_DBNZ, 0x02, 0x01, 0 },
+        { EVMU_OPCODE_SET1, 0x35, 0xb5, 7 },
+        { EVMU_OPCODE_CLR1, 0xb5, 0x35, 7 },
+        { EVMU_OPCODE_NOT1, 0xad, 0xa5, 3 },
+        { EVMU_OPCODE_XCH,  0xa5, 0xc7, 0 }
+    };
+
+    EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_VSEL, EVMU_SFR_VSEL_INCE_MASK);
+    for(size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        const EvmuAddress start = i % 2 == 0 ? 0x0ff : 0x1ff;
+        const EvmuAddress next = (start + 1) & 0x1ff;
+        EvmuWram_writeByte(pWram, start, cases[i].start);
+        EvmuWram_writeByte(pWram, next, 0x6b);
+        EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_VRMAD1, start & 0xff);
+        EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_VRMAD2, start >> 8);
+        EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_ACC, 0xc7);
+
+        const EvmuDecodedInstruction op = {
+            .opcode = cases[i].opcode,
+            .operands = { .direct = EVMU_ADDRESS_SFR_VTRBF, .bit = cases[i].bit }
+        };
+        GBL_CTX_VERIFY_CALL(EvmuCpu_execute(pSelf_->pDevice->pCpu, &op));
+
+        GBL_TEST_COMPARE(EvmuWram_readByte(pWram, start), cases[i].expected);
+        GBL_TEST_COMPARE(EvmuWram_readByte(pWram, next), 0x6b);
+        GBL_TEST_COMPARE(EvmuRam_readData(pRam, EVMU_ADDRESS_SFR_VRMAD1), next & 0xff);
+        GBL_TEST_COMPARE(EvmuRam_readData(pRam, EVMU_ADDRESS_SFR_VRMAD2), 0xfe | (next >> 8));
+        if(cases[i].opcode == EVMU_OPCODE_XCH)
+            GBL_TEST_COMPARE(EvmuRam_readData(pRam, EVMU_ADDRESS_SFR_ACC), cases[i].start);
+    }
+    EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_VSEL, vsel);
+    GBL_CTX_END();
+}
+
+GBL_RESULT EvmuRamTestSuite_wramBpc_(GblTestSuite* pSelf, GblContext* pCtx) {
+    GBL_CTX_BEGIN(pCtx);
+
+    EvmuRamTestSuite_* pSelf_ = EVMU_RAM_TEST_SUITE_(pSelf);
+    EvmuRam* pRam = pSelf_->pRam;
+    EvmuWram* pWram = pSelf_->pWram;
+    const EvmuWord vsel = EvmuRam_readData(pRam, EVMU_ADDRESS_SFR_VSEL);
+    const EvmuAddress initialPc = EvmuCpu_pc(pSelf_->pDevice->pCpu);
+    static const struct {
+        EvmuAddress start;
+        EvmuWord bit;
+        GblBool increment;
+        EvmuWord first;
+        EvmuWord second;
+        EvmuWord expectedFirst;
+        EvmuWord expectedSecond;
+        GblBool taken;
+    } cases[] = {
+        { 0x0ff, 0, GBL_TRUE,  0xa5, 0x5b, 0xa5, 0x5a, GBL_TRUE  },
+        { 0x0ff, 0, GBL_TRUE,  0xa4, 0x5b, 0xa4, 0x5b, GBL_FALSE },
+        { 0x1ff, 3, GBL_TRUE,  0xad, 0x6d, 0xad, 0x65, GBL_TRUE  },
+        { 0x1ff, 7, GBL_TRUE,  0x35, 0xeb, 0x35, 0xeb, GBL_FALSE },
+        { 0x1ff, 7, GBL_FALSE, 0xb5, 0xeb, 0x35, 0xeb, GBL_TRUE  }
+    };
+    for(size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        const EvmuAddress start = cases[i].start;
+        const EvmuAddress next = (start + 1) & 0x1ff;
+        const EvmuAddress end = cases[i].increment ? (start + 2) & 0x1ff : start;
+        EvmuWram_writeByte(pWram, start, cases[i].first);
+        EvmuWram_writeByte(pWram, next, cases[i].second);
+        EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_VRMAD1, start & 0xff);
+        EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_VRMAD2, start >> 8);
+        EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_VSEL, cases[i].increment ? EVMU_SFR_VSEL_INCE_MASK : 0);
+        const EvmuAddress pc = EvmuCpu_pc(pSelf_->pDevice->pCpu);
+
+        const EvmuDecodedInstruction bpc = {
+            .opcode = EVMU_OPCODE_BPC,
+            .operands = { .direct = EVMU_ADDRESS_SFR_VTRBF, .bit = cases[i].bit, .relative8 = 2 }
+        };
+        GBL_CTX_VERIFY_CALL(EvmuCpu_execute(pSelf_->pDevice->pCpu, &bpc));
+
+        GBL_TEST_COMPARE(EvmuCpu_pc(pSelf_->pDevice->pCpu), pc + (cases[i].taken ? 2 : 0));
+        GBL_TEST_COMPARE(EvmuWram_readByte(pWram, start), cases[i].expectedFirst);
+        GBL_TEST_COMPARE(EvmuWram_readByte(pWram, next), cases[i].expectedSecond);
+        GBL_TEST_COMPARE(EvmuRam_readData(pRam, EVMU_ADDRESS_SFR_VRMAD1), end & 0xff);
+        GBL_TEST_COMPARE(EvmuRam_readData(pRam, EVMU_ADDRESS_SFR_VRMAD2), 0xfe | (end >> 8));
+    }
+    EvmuCpu_setPc(pSelf_->pDevice->pCpu, initialPc);
+    EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_VSEL, vsel);
+    GBL_CTX_END();
+}
+
 GBL_RESULT EvmuRamTestSuite_xramBankChangeInvalid_(GblTestSuite* pSelf, GblContext* pCtx) {
     GBL_CTX_BEGIN(pCtx);
 
@@ -431,6 +532,8 @@ GBL_EXPORT GblType EvmuRamTestSuite_type(void) {
         { "wramWriteInvalid",      EvmuRamTestSuite_writeIntInvalid_       },
         { "wramWrite",             EvmuRamTestSuite_wramWrite_             },
         { "wramBankBitChange",     EvmuRamTestSuite_wramBankBitChange_     },
+        { "wramReadModifyWrite",  EvmuRamTestSuite_wramReadModifyWrite_  },
+        { "wramBpc",              EvmuRamTestSuite_wramBpc_              },
         { "xramBankChangeInvalid", EvmuRamTestSuite_xramBankChangeInvalid_ },
         { "xramBankChange",        EvmuRamTestSuite_xramBankChange_        },
         { "xramLayout",            EvmuRamTestSuite_xramLayout_            },

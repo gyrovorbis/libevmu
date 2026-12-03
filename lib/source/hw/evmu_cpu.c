@@ -358,11 +358,17 @@ static  EVMU_RESULT EvmuCpu_execute_(EvmuCpu* pSelf, const EvmuDecodedInstructio
         BR_CMP(READ(INDIRECT()), !=, OP(immediate), OP(relative8));
         break;
     case EVMU_OPCODE_BPC: {
-        const EvmuWord value = READ_LATCH(OP(direct));
+        const EvmuAddress addr = OP(direct);
+        const GblBool workRam = addr == SFR(VTRBF);
+        const EvmuWord value = workRam ? READ(addr) : READ_LATCH(addr);
         const EvmuWord mask = (1u << OP(bit));
         if(value & mask) {
-            WRITE(OP(direct), value & (~mask));
+            // With WRAM auto-increment, the first read moved the cursor.
+            WRITE(addr, (workRam ? VIEW(addr) : value) & ~mask);
             PC += OP(relative8);
+        } else if(workRam) {
+            // Even an untaken BPC consumes a second WRAM slot.
+            READ(addr);
         }
         break;
     }
@@ -519,7 +525,7 @@ static  EVMU_RESULT EvmuCpu_execute_(EvmuCpu* pSelf, const EvmuDecodedInstructio
         break;
     case EVMU_OPCODE_XCH: {
         EvmuWord acc   = READ(SFR(ACC));
-        EvmuWord mem   = READ(OP(direct));
+        EvmuWord mem   = VIEW(OP(direct));
         acc            ^= mem;
         mem            ^= acc;
         acc            ^= mem;
@@ -530,7 +536,7 @@ static  EVMU_RESULT EvmuCpu_execute_(EvmuCpu* pSelf, const EvmuDecodedInstructio
     case EVMU_OPCODE_XCH_IND: {
         const EvmuAddress address = INDIRECT();
         EvmuWord acc = READ(SFR(ACC));
-        EvmuWord mem = READ(address);
+        EvmuWord mem = VIEW(address);
         acc          ^= mem;
         mem          ^= acc;
         acc          ^= mem;
