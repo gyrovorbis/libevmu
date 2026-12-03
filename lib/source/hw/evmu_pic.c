@@ -144,7 +144,7 @@ static EvmuIrqMask EvmuPic__pendingIrqs_(const EvmuPic_* pSelf_) {
     // flag and local enable are set.
     if((btcr & bt0) == bt0 || (btcr & bt1) == bt1)
         pending |= 1u << EVMU_IRQ_EXT_INT3_TBASE;
-    if((t0cnt & (EVMU_SFR_T0CNT_P0LONG_MASK | t0Low)) == t0Low)
+    if((t0cnt & t0Low) == t0Low)
         pending |= 1u << EVMU_IRQ_EXT_INT2_T0L;
     if((t0cnt & t0High) == t0High)
         pending |= 1u << EVMU_IRQ_T0H;
