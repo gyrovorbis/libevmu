@@ -1342,15 +1342,18 @@ When set to 1, enables interrupt processing for external INT2 interrupts, callin
 | | |ISL5|ISL4|ISL3|ISL2|ISL1|ISL0|
 
 <p><b>ISL5-ISL4 (bits 5-4): Base Timer Clock Select</b><br>
-Selects the clock for the base timer. ISL4 is "fixed" to bit 0, while ISL5's value doesn't matter, fixing the source of the base timer to the quartz oscillator.</p>
+Selects the input clock for the base timer. The selected source supplies
+the ticks counted for both BT0 and BT1.</p>
 
-\note
-ISL4 may very well not be fixed and they just don't want you to modify the base timer's source, the following table is also included
-|ISL5|ISL4|Source                     |
-|----|----|---------------------------|
-|1   |1   |Timer/Counter T0 prescaler |
-|0   |1   |Cycle Clock                |
-|X   |0   |Quartz Oscillator          |
+| ISL5 | ISL4 | Input clock              |
+|------|------|--------------------------|
+| X    | 0    | Quartz oscillator        |
+| 0    | 1    | CPU machine-cycle clock  |
+| 1    | 1    | Timer 0 prescaler output |
+
+<p>When ISL4 is clear, either value of ISL5 selects quartz. The Timer 0
+prescaler can clock the base timer while both Timer 0 counters are
+stopped.</p>
 
 <p><b>ISL3(bit 3): USE PROHIBITED</b><br>
 Fixed to reset value of 0: fBST/16.</p>
