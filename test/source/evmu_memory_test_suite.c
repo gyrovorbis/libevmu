@@ -278,8 +278,12 @@ GBL_RESULT EvmuRamTestSuite_xramBankChange_(GblTestSuite* pSelf, GblContext* pCt
     EvmuRamTestSuite_* pSelf_ = EVMU_RAM_TEST_SUITE_(pSelf);
 
     EvmuRam_writeData(pSelf_->pRam, EVMU_ADDRESS_SFR_XBNK, 0);
+    GBL_TEST_COMPARE(EvmuRam_readData(pSelf_->pRam, EVMU_ADDRESS_SFR_XBNK), 0xfc);
     EvmuRam_writeData(pSelf_->pRam, EVMU_ADDRESS_SEGMENT_XRAM_BASE, 1);
     EvmuRam_writeData(pSelf_->pRam, EVMU_ADDRESS_SFR_XBNK, 1);
+    const EvmuWord bank = EvmuRam_readData(pSelf_->pRam, EVMU_ADDRESS_SFR_XBNK);
+    GBL_TEST_COMPARE(bank, 0xfd);
+    GBL_CTX_VERIFY_CALL(EvmuRam_writeData(pSelf_->pRam, EVMU_ADDRESS_SFR_XBNK, bank));
     GBL_TEST_COMPARE(EvmuRam_readData(pSelf_->pRam, EVMU_ADDRESS_SEGMENT_XRAM_BASE), 0);
     EvmuRam_writeData(pSelf_->pRam, EVMU_ADDRESS_SEGMENT_XRAM_BASE, 2);
     EvmuRam_writeData(pSelf_->pRam, EVMU_ADDRESS_SFR_XBNK, 2);
@@ -291,6 +295,49 @@ GBL_RESULT EvmuRamTestSuite_xramBankChange_(GblTestSuite* pSelf, GblContext* pCt
     GBL_CTX_END();
 }
 
+
+static GBL_RESULT EvmuRamTestSuite_xramAccessGate_(GblTestSuite* pSelf, GblContext* pCtx) {
+    GBL_CTX_BEGIN(pCtx);
+
+    EvmuRamTestSuite_* pSelf_ = EVMU_RAM_TEST_SUITE_(pSelf);
+    EvmuRam* pRam = pSelf_->pRam;
+    EvmuCpu* pCpu = pSelf_->pDevice->pCpu;
+    const EvmuAddress target = 0x182;
+    const EvmuWord displaySettings[] = { 0x00, EVMU_SFR_VCCR_VCCR7_MASK };
+    const EvmuDecodedInstruction read = {
+        .opcode = EVMU_OPCODE_LD, .operands = { .direct = target }
+    };
+    const EvmuDecodedInstruction exchange = {
+        .opcode = EVMU_OPCODE_XCH_IND, .operands = { .indirect = 2 }
+    };
+
+    GBL_CTX_VERIFY_CALL(EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_PSW, 0));
+    GBL_CTX_VERIFY_CALL(EvmuRam_writeData(pRam, 2, 0x82)); // R2 addresses 0x182.
+    for(EvmuWord bank = 0; bank < 2; ++bank) {
+        GBL_CTX_VERIFY_CALL(EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_XBNK, bank));
+        for(size_t i = 0; i < GBL_COUNT_OF(displaySettings); ++i) {
+            const EvmuWord display = displaySettings[i];
+            GBL_CTX_VERIFY_CALL(EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_VCCR, display));
+            GBL_CTX_VERIFY_CALL(EvmuRam_writeData(pRam, target, 0xa6));
+
+            GBL_CTX_VERIFY_CALL(EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_VCCR,
+                                                 display | EVMU_SFR_VCCR_VCCR6_MASK));
+            GBL_CTX_VERIFY_CALL(EvmuCpu_execute(pCpu, &read));
+            GBL_TEST_COMPARE(EvmuRam_readData(pRam, EVMU_ADDRESS_SFR_ACC), 0xff);
+
+            GBL_CTX_VERIFY_CALL(EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_ACC, 0xc7));
+            GBL_CTX_VERIFY_CALL(EvmuCpu_execute(pCpu, &exchange));
+            GBL_TEST_COMPARE(EvmuRam_readData(pRam, EVMU_ADDRESS_SFR_ACC), 0xff);
+
+            GBL_CTX_VERIFY_CALL(EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_VCCR, display));
+            GBL_CTX_VERIFY_CALL(EvmuCpu_execute(pCpu, &read));
+            GBL_TEST_COMPARE(EvmuRam_readData(pRam, EVMU_ADDRESS_SFR_ACC), 0xa6);
+        }
+    }
+    GBL_CTX_VERIFY_CALL(EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_XBNK, 0));
+
+    GBL_CTX_END();
+}
 
 GBL_RESULT EvmuRamTestSuite_xramLayout_(GblTestSuite* pSelf, GblContext* pCtx) {
     GBL_CTX_BEGIN(pCtx);
@@ -433,6 +480,7 @@ GBL_EXPORT GblType EvmuRamTestSuite_type(void) {
         { "wramBankBitChange",     EvmuRamTestSuite_wramBankBitChange_     },
         { "xramBankChangeInvalid", EvmuRamTestSuite_xramBankChangeInvalid_ },
         { "xramBankChange",        EvmuRamTestSuite_xramBankChange_        },
+        { "xramAccessGate",        EvmuRamTestSuite_xramAccessGate_        },
         { "xramLayout",            EvmuRamTestSuite_xramLayout_            },
         { "timerRegisterGaps",     EvmuRamTestSuite_timerRegisterGaps_     },
         { "rrHardwareWriteReadback", EvmuRamTestSuite_rrHardwareWriteReadback_ },

@@ -12,7 +12,10 @@
 
 #define EVMU_RAM__OCR_READBACK_HIGH_MASK_ 0x4c
 
-static GblBool xramAddressMapped_(const EvmuRam_* pRam, EvmuAddress addr) {
+static GblBool xramAddressAccessible_(const EvmuRam_* pRam, EvmuAddress addr) {
+    if(pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_VCCR)] & EVMU_SFR_VCCR_VCCR6_MASK)
+        return GBL_FALSE;
+
     const EvmuWord bank = pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_XBNK)];
     if(bank != EVMU_XRAM_BANK_ICON)
         return (addr & 0x0f) < 0x0c;
@@ -125,6 +128,9 @@ EVMU_EXPORT EvmuWord EvmuRam_readData(const EvmuRam* pSelf, EvmuAddress addr) {
     case EVMU_ADDRESS_SFR_P3:
         value = EvmuGamepad__port3Value_(pDev_->pGamepad);
         GBL_CTX_DONE();
+    case EVMU_ADDRESS_SFR_XBNK:
+        value = 0xfc | pSelf_->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_XBNK)];
+        GBL_CTX_DONE();
     case EVMU_ADDRESS_SFR_P7:
         value = 0xf0|(pSelf_->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_P7)]);
         GBL_CTX_DONE();
@@ -138,7 +144,7 @@ EVMU_EXPORT EvmuWord EvmuRam_readData(const EvmuRam* pSelf, EvmuAddress addr) {
         GBL_CTX_VERIFY(segment < EVMU_RAM__INT_SEGMENT_COUNT_,
                        GBL_RESULT_ERROR_OUT_OF_RANGE,
                        "Out-of-range read attempted: [%x]", addr);
-        if(segment == EVMU_RAM__INT_SEGMENT_XRAM_ && !xramAddressMapped_(pSelf_, addr))
+        if(segment == EVMU_RAM__INT_SEGMENT_XRAM_ && !xramAddressAccessible_(pSelf_, addr))
             value = 0xff;
         else
             value = pSelf_->pIntMap[segment][addr % EVMU_RAM__INT_SEGMENT_SIZE_];
@@ -243,17 +249,13 @@ EVMU_EXPORT EVMU_RESULT EvmuRam_writeData(EvmuRam* pSelf, EvmuAddress addr, Evmu
         break;
 #endif
     }
-    case EVMU_ADDRESS_SFR_XBNK:{ //changing XRAM bank
-        if( pSelf_->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_XBNK)] != val /*&&
-                !(pSelf_->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_VCCR)] &
-                  EVMU_SFR_VCCR_VCCR6_MASK)*/) {
-            GBL_CTX_VERIFY(val <= 2,
-                           GBL_RESULT_ERROR_OUT_OF_RANGE,
-                           "[XRAM]: Attempted to set invalid bank. [%u]", val);
-            pSelf_->pIntMap[EVMU_RAM__INT_SEGMENT_XRAM_] = pSelf_->xram[val];
-        }
+    case EVMU_ADDRESS_SFR_XBNK:
+        val &= 0x03;
+        GBL_CTX_VERIFY(val < EVMU_ADDRESS_SEGMENT_XRAM_BANKS,
+                       GBL_RESULT_ERROR_OUT_OF_RANGE,
+                       "[XRAM]: Attempted to set invalid bank. [%u]", val);
+        pSelf_->pIntMap[EVMU_RAM__INT_SEGMENT_XRAM_] = pSelf_->xram[val];
         break;
-    }
     case EVMU_ADDRESS_SFR_PSW: {
         const EvmuWord psw = pSelf_->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_PSW)];
         // Bit P follows ACC, including when an instruction updates other flags.
@@ -399,12 +401,8 @@ EVMU_EXPORT EVMU_RESULT EvmuRam_writeData(EvmuRam* pSelf, EvmuAddress addr, Evmu
 
     EvmuWord* pByte = &pSelf_->pIntMap[segment][addr % EVMU_RAM__INT_SEGMENT_SIZE_];
     if(segment == EVMU_RAM__INT_SEGMENT_XRAM_) {
-        if(!xramAddressMapped_(pSelf_, addr))
+        if(!xramAddressAccessible_(pSelf_, addr))
             GBL_CTX_DONE();
-
-        // VCCR bit 6 locks XRAM — block all writes when set
-        if(pSelf_->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_VCCR)] & EVMU_SFR_VCCR_VCCR6_MASK)
-            goto done;
 
         if(*pByte != val) {
             pDevice->pLcd->screenChanged = GBL_TRUE;
@@ -412,7 +410,6 @@ EVMU_EXPORT EVMU_RESULT EvmuRam_writeData(EvmuRam* pSelf, EvmuAddress addr, Evmu
     }
 
     *pByte = val;
-done:
 
     EvmuBuzzer__memorySink_(EVMU_BUZZER_(pDevice->pBuzzer), addr, val);
 
