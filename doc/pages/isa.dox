@@ -417,7 +417,17 @@ Mnemonic     |Encoding                                                          
 BP d9, b3, r8|011[d8]1[b2][b1][b0] [d7][d6][d5][d4][d3][d2][d1][d0] [r7][r6][r5][r4][r3][r2][r1][r0]|2
 
 \subsection bpc BPC
-If the specified bit of the operand is set, clear the bit and branch to the 8-bit relative address, which is added as an 8-bit signed offset to the address of the instruction following the BPC. No PSW flags are modified.
+If the specified bit of the operand is set, clear the bit and branch by
+adding the signed 8-bit offset to the address of the next instruction.
+No PSW flags are modified.
+
+For \ref vtrbf "VTRBF" with \ref vsel "VSEL.INCE" set, BPC tests the bit
+in the byte at the starting WRAM address. The 9-bit WRAM address
+advances twice whether the branch is taken or falls through. A taken
+branch clears only that bit in the following byte. With INCE clear,
+a taken branch clears the bit in the byte it tested and the address
+stays the same on either path.
+
 Mnemonic      |Encoding                                                                              |Cycles
 --------------|--------------------------------------------------------------------------------------|------
 BPC d9, b3, r8|010[d8]1[b2][b1][b0] [d7][d6][d5][d4][d3][d2][d1][d0] [r7][r6][r5][r4][r3][r2][r1][r0]|2

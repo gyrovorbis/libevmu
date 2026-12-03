@@ -47,6 +47,9 @@ EVMU_EXPORT EvmuAddress EvmuRam_indirectAddress(const EvmuRam* pSelf, size_t mod
 EVMU_EXPORT EvmuWord EvmuRam_readDataLatch(const EvmuRam* pSelf, EvmuAddress addr) {
     EvmuRam_* pSelf_ = EVMU_RAM_(pSelf);
     switch(addr) {
+    case EVMU_ADDRESS_SFR_VTRBF:
+        // The write advances the WRAM cursor for read-modify-write instructions.
+        return EvmuRam_viewData(pSelf, addr);
     case EVMU_ADDRESS_SFR_T1L:
     case EVMU_ADDRESS_SFR_T1H:
     case EVMU_ADDRESS_SFR_P1:
