@@ -5,6 +5,9 @@
 #include <evmu/hw/evmu_sfr.h>
 #include <evmu/hw/evmu_address_space.h>
 #include <evmu/hw/evmu_wram.h>
+#include <evmu/hw/evmu_flash.h>
+#include "../../lib/source/hw/evmu_cpu_.h"
+#include "../../lib/source/hw/evmu_rom_.h"
 #include "../../lib/source/hw/evmu_ram_.h"
 
 #define EVMU_RAM_TEST_SUITE_(instance)  (GBL_PRIVATE(EvmuRamTestSuite, instance))
@@ -33,6 +36,73 @@ GBL_RESULT EvmuRamTestSuite_final_(GblTestSuite* pSelf, GblContext* pCtx) {
     GBL_UNREF(pSelf_->pDevice);
 
     GBL_CTX_END();
+}
+
+GBL_RESULT EvmuRamTestSuite_extClockRoundTrip_(GblTestSuite* pSelf, GblContext* pCtx) {
+    GBL_CTX_BEGIN(pCtx);
+
+    EvmuDevice* pDevice = EvmuDevice_create();
+    GBL_CTX_VERIFY_POINTER(pDevice);
+    EvmuRom* pRom = pDevice->pRom;
+    EvmuRam* pRam = pDevice->pRam;
+    EvmuCpu* pCpu = pDevice->pCpu;
+
+    // The clock IRQ stub uses NOT1 EXT,0 and JMPF in both directions.
+    // Different targets at the same addresses distinguish the two banks.
+    const EvmuWord enterRom[] = { 0xb8, 0x0d, EVMU_OPCODE_JMPF, 0x01, 0x30 };
+    const EvmuWord leaveRom[] = { 0xb8, 0x0d, EVMU_OPCODE_JMPF, 0x01, 0x39 };
+    const EvmuWord wrongJump[] = { EVMU_OPCODE_JMPF, 0x02, 0x00 };
+    size_t bytes = sizeof(leaveRom);
+    GBL_CTX_VERIFY_CALL(EvmuRom_writeBytes(pRom, 0x0130, leaveRom, &bytes));
+    bytes = sizeof(wrongJump);
+    GBL_CTX_VERIFY_CALL(EvmuRom_writeBytes(pRom, 0x0102, wrongJump, &bytes));
+    bytes = sizeof(enterRom);
+    GBL_CTX_VERIFY_CALL(EvmuFlash_writeBytes(pDevice->pFlash, 0x0100, enterRom, &bytes));
+    bytes = sizeof(wrongJump);
+    GBL_CTX_VERIFY_CALL(EvmuFlash_writeBytes(pDevice->pFlash, 0x0132, wrongJump, &bytes));
+
+    EVMU_ROM_(pRom)->eBiosType = EVMU_BIOS_TYPE_UNKNOWN_IMAGE;
+    GBL_CTX_VERIFY_CALL(EvmuRam_setProgramSrc(pRam, EVMU_PROGRAM_SRC_FLASH_BANK_0));
+    EvmuCpu_setPc(pCpu, 0x0100);
+    EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_PCON, 0);
+    EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_IE, 0);
+    EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_T1CNT, 0);
+    EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_T1LR, 0);
+    EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_T1HR, 0);
+    EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_T1CNT, 0xe0);
+
+    EvmuCpu_* pCpu_ = EVMU_CPU_(pCpu);
+    pCpu_->curInstr.encoded.bytes[EVMU_INSTRUCTION_BYTE_OPCODE] = EVMU_OPCODE_NOP;
+    pCpu_->curInstr.pFormat = EvmuIsa_format(EVMU_OPCODE_NOP);
+    EvmuTimers_update(pDevice->pTimers);
+    EvmuTimers_update(pDevice->pTimers);
+    const EvmuWord timerStart = EvmuRam_readData(pRam, EVMU_ADDRESS_SFR_T1L);
+
+    const struct {
+        EvmuPc pc;
+        EvmuWord opcode;
+        GblBool inRom;
+        EvmuWord timer;
+    } expected[] = {
+        { 0x0102, EVMU_OPCODE_NOT1, GBL_FALSE, 1 },
+        { 0x0130, EVMU_OPCODE_JMPF, GBL_TRUE,  3 },
+        { 0x0132, EVMU_OPCODE_NOT1, GBL_TRUE,  4 },
+        { 0x0139, EVMU_OPCODE_JMPF, GBL_FALSE, 6 },
+    };
+
+    // A running timer sees both two-cycle far jumps, including the return.
+    for(size_t i = 0; i < GBL_COUNT_OF(expected); ++i) {
+        GBL_CTX_VERIFY_CALL(EvmuIBehavior_update(EVMU_IBEHAVIOR(pCpu), 1));
+        GBL_TEST_COMPARE(EvmuCpu_pc(pCpu), expected[i].pc);
+        GBL_TEST_COMPARE(EvmuCpu_opcode(pCpu), expected[i].opcode);
+        GBL_TEST_COMPARE(EvmuRom_biosActive(pRom), expected[i].inRom);
+        GBL_TEST_COMPARE(EvmuRam_readData(pRam, EVMU_ADDRESS_SFR_T1L), timerStart + expected[i].timer);
+    }
+
+    GBL_CTX_END_BLOCK();
+    if(pDevice)
+        EvmuDevice_unref(pDevice);
+    return GBL_CTX_FRAME_NAME->record.result;
 }
 
 GBL_RESULT EvmuRamTestSuite_readIntInvalid_(GblTestSuite* pSelf, GblContext* pCtx) {
@@ -583,6 +653,7 @@ GBL_EXPORT GblType EvmuRamTestSuite_type(void) {
     static GblType type = GBL_INVALID_TYPE;
 
     const static GblTestCase cases[] = {
+        { "extClockRoundTrip",      EvmuRamTestSuite_extClockRoundTrip_     },
         { "readIntInvalid",        EvmuRamTestSuite_readIntInvalid_        },
         { "writeIntInvalid",       EvmuRamTestSuite_writeIntInvalid_       },
         { "readProgramInvalid",    EvmuRamTestSuite_readProgramInvalid_    },

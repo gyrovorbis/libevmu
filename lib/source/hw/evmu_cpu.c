@@ -139,8 +139,8 @@ static EVMU_RESULT EvmuCpu_runNext_(EvmuCpu* pSelf) {
     EvmuDevice*  pDevice  = EvmuPeripheral_device(EVMU_PERIPHERAL(pSelf));
     EvmuRom*     pRom     = pDevice->pRom;
 
-    // Fet instruction
-    GBL_VCALL(EvmuCpu, pFnFetch, pSelf, pSelf_->pc, &pSelf_->curInstr.encoded);
+    const EvmuPc instructionPc = pSelf_->pc;
+    GBL_VCALL(EvmuCpu, pFnFetch, pSelf, instructionPc, &pSelf_->curInstr.encoded);
     pSelf_->curInstr.pFormat = EvmuIsa_format(pSelf_->curInstr.encoded.bytes[EVMU_INSTRUCTION_BYTE_OPCODE]);
 
     //Decode instruction
@@ -173,8 +173,15 @@ static EVMU_RESULT EvmuCpu_runNext_(EvmuCpu* pSelf) {
     //Advance program counter
     EvmuCpu_setPc(pSelf, EvmuCpu_pc(pSelf) + pSelf_->curInstr.pFormat->bytes);
 
-    //Execute instructions
+    pSelf_->executingInstruction = GBL_TRUE;
     GBL_VCALL(EvmuCpu, pFnExecute, pSelf, &pSelf_->curInstr.decoded);
+    pSelf_->executingInstruction = GBL_FALSE;
+
+    if(pRam_->pExtAfterJump && pRam_->extJumpPc == instructionPc &&
+       pSelf_->curInstr.decoded.opcode == EVMU_OPCODE_JMPF) {
+        pRam_->pExt = pRam_->pExtAfterJump;
+        pRam_->pExtAfterJump = NULL;
+    }
 
     //Check if we entered the firmware
     if(EvmuRom_biosActive(pRom)) {

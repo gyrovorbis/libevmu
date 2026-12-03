@@ -776,9 +776,14 @@ Hardware docs say:</p>
 However, if bit 1 (LDCEXT) of the external memory control register is set, the CHANGE instruction will not cause
 a change to the system program. The application continues to run."
 <p><b>EXT0 (bit 0): Instruction Source</b><br>
-Toggling this bit switches instruction fetches between ROM and flash. The BIOS starts a game with `NOT1 EXT, 0`
-followed by `JMPF 0x0000`, and every firmware call returns to the application the same way. The BIOS's flash
-library init (ROM 0xE33B) sets EXT3 and clears EXT1 once at power-on.</p>
+Toggling this bit switches instruction fetches between ROM and flash.
+When `NOT1 EXT, 0` is followed immediately by \ref jmpf "JMPF", the jump
+is fetched from the original bank and takes two machine cycles. The
+instruction at the jump target is fetched from the newly selected bank.</p>
+
+<p>The BIOS uses this sequence to start a game at flash address `0000`
+and to return to flash from the clock routine. The BIOS's flash library
+init (ROM 0xE33B) sets EXT3 and clears EXT1 once at power-on.</p>
 
 \subsection ocr [0x10E] OCR: Oscillation Control Register
 <p>Controls power to the oscillators and determine which is used by the system clock.</p>
