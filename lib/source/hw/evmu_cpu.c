@@ -341,6 +341,8 @@ static  EVMU_RESULT EvmuCpu_execute_(EvmuCpu* pSelf, const EvmuDecodedInstructio
             WRITE(SFR(C), quotient & 0xff);
             WRITE(SFR(ACC), (quotient & 0xff00) >> 8);
         } else {
+            WRITE(SFR(B), READ(SFR(C)));
+            WRITE(SFR(C), 0xff);
             WRITE(SFR(ACC), 0xff);
         }
 
