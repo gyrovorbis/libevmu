@@ -1540,7 +1540,10 @@ This flag gets set any time the Base Timer Interrupt 1 source is generated at th
 
 <p>A direct LD from BTCR and BP or BN testing a BTCR bit use the value at the start of the instruction. A timer edge during the instruction can set the flag before the result of that read is used.</p>
 
-<p>A new BT1 edge during a CLR1 of BTCR3 leaves BTCR3 set. Clearing the flag before or after that edge still takes effect.</p>
+<p>While the base timer keeps running, a new BT0 or BT1 event on the write
+cycle leaves its source flag set even if the CPU writes zero to that bit.
+This applies to byte stores and bit clears, with the interrupt gates open
+or closed. A later write can clear the latched flag.</p>
 
 \note
 It's up to the user to reset the flag within the appropriate ISR.

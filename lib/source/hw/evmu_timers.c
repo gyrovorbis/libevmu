@@ -80,10 +80,10 @@ static unsigned baseTimerInt1Rate_(EvmuWord btcr) {
     return 0u;
 }
 
-EvmuWord EvmuTimers__baseTimerIntervalWrite(EvmuTimers* pSelf,
-                                            EvmuWord previous,
-                                            EvmuWord value,
-                                            GblBool timedStep)
+EvmuWord EvmuTimers__baseTimerControlWrite(EvmuTimers* pSelf,
+                                           EvmuWord previous,
+                                           EvmuWord value,
+                                           GblBool timedStep)
 {
     const EvmuBaseTimer* pTimer = &EVMU_TIMERS_(pSelf)->baseTimer;
     const unsigned count = timedStep ? pTimer->counterBeforeLastAdvance : pTimer->counter;
@@ -93,6 +93,10 @@ EvmuWord EvmuTimers__baseTimerIntervalWrite(EvmuTimers* pSelf,
     // A falling edge can come from switching the selected divider tap.
     if((count & oldTap) && !(count & newTap))
         value |= EVMU_SFR_BTCR_INT1_SRC_MASK;
+
+    // The final cycle's overflow flags win over the CPU's write data.
+    if(timedStep)
+        value |= pTimer->flagsThisAdvance;
 
     return value;
 }
@@ -215,29 +219,29 @@ static void EvmuTimers_updateBaseTimer_(EvmuTimers* pSelf, unsigned cycles, unsi
     EvmuTimers_* pSelf_  = EVMU_TIMERS_(pSelf);
     EvmuRam_*    pRam    = pSelf_->pRam;
     EvmuDevice*  pDevice = EvmuPeripheral_device(EVMU_PERIPHERAL(pSelf));
-    EvmuWord btcr = EvmuRam_readData(pDevice->pRam, EVMU_ADDRESS_SFR_BTCR);
-    pSelf_->baseTimer.counterBeforeLastAdvance = pSelf_->baseTimer.counter;
-    pSelf_->baseTimer.bt1EdgeThisAdvance = GBL_FALSE;
+    EvmuBaseTimer* pTimer = &pSelf_->baseTimer;
+    const EvmuWord btcr = EvmuRam_readData(pDevice->pRam, EVMU_ADDRESS_SFR_BTCR);
+    pTimer->counterBeforeLastAdvance = pTimer->counter;
+    pTimer->flagsThisAdvance = 0;
     const unsigned elapsed = baseTimerTicksElapsed_(pSelf, pDevice, cycles, prescalerTicks);
 
     if(!(btcr & EVMU_SFR_BTCR_OP_CTRL_MASK))
         return;
 
     if(elapsed) {
-        const unsigned currentCounter = pSelf_->baseTimer.counter;
+        const unsigned currentCounter = pTimer->counter;
         const unsigned nextCounter = currentCounter + elapsed;
         const unsigned int0Rate = baseTimerInt0Rate_(btcr);
         const unsigned int1Rate = baseTimerInt1Rate_(btcr);
 
-        if(int1Rate && (currentCounter / int1Rate) < (nextCounter / int1Rate)) {
-            pSelf_->baseTimer.bt1EdgeThisAdvance = GBL_TRUE;
-            pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_BTCR)] |= EVMU_SFR_BTCR_INT1_SRC_MASK;
-        }
+        if(int1Rate && (currentCounter / int1Rate) < (nextCounter / int1Rate))
+            pTimer->flagsThisAdvance |= EVMU_SFR_BTCR_INT1_SRC_MASK;
 
         if((currentCounter / int0Rate) < (nextCounter / int0Rate))
-            pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_BTCR)] |= EVMU_SFR_BTCR_INT0_SRC_MASK;
+            pTimer->flagsThisAdvance |= EVMU_SFR_BTCR_INT0_SRC_MASK;
 
-        pSelf_->baseTimer.counter = (uint16_t)(nextCounter & EVMU_BASE_TIMER_COUNTER_MASK_);
+        pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_BTCR)] |= pTimer->flagsThisAdvance;
+        pTimer->counter = (uint16_t)(nextCounter & EVMU_BASE_TIMER_COUNTER_MASK_);
     }
 }
 

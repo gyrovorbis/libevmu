@@ -364,6 +364,59 @@ GBL_TEST_CASE(baseTimerEdgeSurvivesConcurrentFlagClear) {
     GBL_TEST_CASE_END;
 }
 
+GBL_TEST_CASE(baseTimerWritesPreserveConcurrentFlags) {
+    const EvmuWord bt0 = EVMU_SFR_BTCR_INT0_SRC_MASK;
+    const EvmuWord bt1 = EVMU_SFR_BTCR_INT1_SRC_MASK;
+    const struct {
+        EvmuWord program[3];
+        unsigned cycles;
+        unsigned period;
+        EvmuWord control;
+        EvmuWord edgeFlags;
+        EvmuWord flagsAfterLateWrite;
+    } cases[] = {
+        { { EVMU_OPCODE_MOV | 1,       0x7f, 0x54 }, 2,   128, 0x54, bt1,       0 },
+        { { EVMU_OPCODE_ST | 1,        0x7f, 0    }, 1,   128, 0x54, bt1,       0 },
+        { { EVMU_OPCODE_MOV_IND | 2,   0x54, 0    }, 1,   128, 0x54, bt1,       0 },
+        { { EVMU_OPCODE_MOV | 1,       0x7f, 0x75 }, 2, 16384, 0x75, bt0 | bt1, 0 },
+        { { EVMU_OPCODE_CLR1 | 0x11,   0x7f, 0    }, 1, 16384, 0x75, bt0 | bt1, bt1 },
+    };
+    EvmuDevice* pDevice = pFixture->pDevice;
+    EvmuCpu* pCpu = pDevice->pCpu;
+    EvmuRam* pRam = pFixture->pRam;
+    const EvmuAddress btcr = EVMU_ADDRESS_SFR_BTCR;
+
+    EvmuRam_setProgramSrc(pRam, EVMU_PROGRAM_SRC_FLASH_BANK_0);
+    EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_IE, 0);
+    EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_ISL, 0xd0);
+    EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_PSW, 0);
+    EvmuRam_writeData(pRam, 2, 0x7f); // R2 addresses BTCR through @R2.
+
+    for(size_t i = 0; i < GBL_COUNT_OF(cases); ++i) {
+        size_t length = sizeof(cases[i].program);
+        GBL_TEST_CALL(EvmuFlash_writeBytes(pDevice->pFlash, 0, cases[i].program, &length));
+        for(unsigned cut = 0; cut < 3; ++cut) {
+            // End the write a cycle before, on, or a cycle after the edge.
+            stepTimers_(pDevice, 0);
+            EvmuRam_writeData(pRam, btcr, 0);
+            EvmuRam_writeData(pRam, btcr, cases[i].control);
+            stepTimers_(pDevice, cases[i].period - 2);
+            // Discard the earlier BT1 flags in the shared-wrap cases.
+            EvmuRam_writeData(pRam, btcr, cases[i].control);
+            stepTimers_(pDevice, 2 + cut - cases[i].cycles);
+            EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_ACC, cases[i].control);
+            EvmuCpu_setPc(pCpu, 0);
+
+            GBL_TEST_CALL(EvmuIBehavior_update(EVMU_IBEHAVIOR(pCpu), 1));
+            const EvmuWord flags = cut == 0 ? 0 :
+                                   cut == 1 ? cases[i].edgeFlags : cases[i].flagsAfterLateWrite;
+            GBL_TEST_COMPARE(EvmuRam_readData(pRam, btcr), cases[i].control | flags);
+        }
+    }
+
+    GBL_TEST_CASE_END;
+}
+
 GBL_TEST_CASE(timerBitBranchesSampleBeforeFinalCycle) {
     const struct {
         EvmuAddress control;
@@ -427,6 +480,7 @@ GBL_TEST_REGISTER(timer0LongModeRunGates,
                   baseTimerReadSamplesAtInstructionStart,
                   baseTimerLivePeriodWriteDetectsFallingTap,
                   baseTimerEdgeSurvivesConcurrentFlagClear,
+                  baseTimerWritesPreserveConcurrentFlags,
                   timer1LongModeClockRates,
                   timer1LongModeRunningReload,
                   timer1LongModeLowRunGate);

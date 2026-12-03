@@ -360,14 +360,8 @@ EVMU_EXPORT EVMU_RESULT EvmuRam_writeData(EvmuRam* pSelf, EvmuAddress addr, Evmu
         if(!isRunning)
             pDev_->pTimers->baseTimer.counter = 0;
         else if(wasRunning) {
-            const EvmuCpu_* pCpu = EVMU_CPU_(pDevice->pCpu);
-            const EvmuDecodedInstruction* pInstr = &pCpu->curInstr.decoded;
-            val = EvmuTimers__baseTimerIntervalWrite(pDevice->pTimers, prevVal, val, pCpu->timedStep);
-            if(pCpu->timedStep && pInstr->opcode == EVMU_OPCODE_CLR1 &&
-               pInstr->operands.direct == EVMU_ADDRESS_SFR_BTCR &&
-               pInstr->operands.bit == EVMU_SFR_BTCR_INT1_SRC_POS &&
-               pDev_->pTimers->baseTimer.bt1EdgeThisAdvance)
-                val |= EVMU_SFR_BTCR_INT1_SRC_MASK;
+            const GblBool timedStep = EVMU_CPU_(pDevice->pCpu)->timedStep;
+            val = EvmuTimers__baseTimerControlWrite(pDevice->pTimers, prevVal, val, timedStep);
         }
 
         break;

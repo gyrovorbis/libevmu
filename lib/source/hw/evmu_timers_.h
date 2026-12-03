@@ -31,7 +31,7 @@ GBL_DECLARE_STRUCT(EvmuTimer1) {
 GBL_DECLARE_STRUCT(EvmuBaseTimer) {
     uint16_t counter;
     uint16_t counterBeforeLastAdvance;
-    GblBool bt1EdgeThisAdvance;
+    EvmuWord flagsThisAdvance;
     uint64_t tickRemainder;
     unsigned startDelayCycles;
 };
@@ -45,7 +45,7 @@ GBL_DECLARE_STRUCT(EvmuTimers_) {
 };
 
 void EvmuTimers__advance(EvmuTimers* pSelf, unsigned cycles);
-EvmuWord EvmuTimers__baseTimerIntervalWrite(EvmuTimers* pSelf, EvmuWord previous, EvmuWord value, GblBool timedStep);
+EvmuWord EvmuTimers__baseTimerControlWrite(EvmuTimers* pSelf, EvmuWord previous, EvmuWord value, GblBool timedStep);
 
 GBL_DECLS_END
 
