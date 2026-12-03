@@ -1004,7 +1004,7 @@ This register is Write-Only and 6-bits large, it controls how many lines the LCD
 | | | | | | |XBNK1|XBNK0|
 
 <p><b>XBNK1-0 (bits 1-0): XRAM Bank Select</b><br>
-Sets the active XRAM bank.</p>
+Sets the active XRAM bank. The six upper bits read back as ones.</p>
 
 |XBNK1|XBNK0|Bank|Purpose                  |
 |-----|-----|----|-------------------------|
@@ -1026,7 +1026,7 @@ Sets the active XRAM bank.</p>
 Controls whether the display is powered or not. When reset to 0, the screen is shut off. When set to 1, it is powered on.</p>
 
 <p><b>VCCR6 (bit 6): LCD XRAM Access Control</b><br>
-Controls whether XRAM memory is accessible to the CPU. When reset to 0, XRAM memory can be read from and written to. When set to 1, this access becomes disabled.</p>
+Controls whether XRAM memory is accessible to the CPU. When reset to 0, XRAM memory can be read from and written to. When set to 1, reads return 0xFF and writes leave XRAM intact.</p>
 
 \warning
 The documentation says to always disable XRAM access when the quartz oscillator is used as the system clock and to only access it with the RC (or CF) oscillator(s).

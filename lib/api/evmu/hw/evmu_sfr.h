@@ -134,7 +134,7 @@ Bios initializes bit 3 to 1 and never EVER changes it.
 #define EVMU_SFR_VCCR_VCCR7_POS      7       //Enable (1) LCD Display
 #define EVMU_SFR_VCCR_VCCR7_MASK     0x80    // enables/disables power to the display
 #define EVMU_SFR_VCCR_VCCR6_POS      6
-#define EVMU_SFR_VCCR_VCCR6_MASK     0x40    // when 1, prevents screen from updating, 0 updates
+#define EVMU_SFR_VCCR_VCCR6_MASK     0x40    // when 1, blocks CPU access to XRAM
 
 //SCON0 - Serial Control Register 0 (0x130)
 #define EVMU_SFR_SCON0_POL_POS       7       //Polarity - 0: maintain, 1: output = SBUF.0
