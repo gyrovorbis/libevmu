@@ -69,12 +69,32 @@ T0H interrupt can enter with the high overflow flag already clear.
 Clearing the low overflow flag leaves a pending T0H request eligible
 when the T0L interrupt is disabled.
 
+A higher-priority interrupt can preempt during entry to a lower-priority
+vector, after the lower return frame is stacked and before the first
+vector instruction executes. The inner return frame then contains the
+lower vector address. With a later request, the inner frame can instead
+point to the next instruction in the lower handler.
+
 \ref reti "RETI" blocks acceptance while it executes. A higher-priority
 timer interrupt can preempt a lower-priority handler before its `RETI`
 begins. A request that becomes eligible during `RETI` waits for the
 return. Sega also documents acceptance restrictions on certain register
 writes and flash writes.
 [VMU Hardware Manual, VMD-145](https://dmitry.gr/images/VMU.pdf#page=313)
+
+T0L can request its vector while its overflow flag and local enable are
+set in either timer mode, including when the counter has been stopped.
+A latched flag stays eligible through a mode change. An ordinary
+low-byte carry in 16-bit mode does not set the flag. A full wrap sets
+both Timer 0 overflow flags, and T0L precedes T0H at equal priority
+when both requests are eligible. Acknowledging the flag or disabling the
+source cancels an unaccepted request. The external INT2 source also
+uses the T0L vector.
+
+Writing `PCON` while the CPU is awake blocks acceptance for that
+instruction, even if its value stays the same. A bit clear, accumulator
+store, and immediate store all defer delivery. Reads of `PCON` and
+equivalent RAM writes allow the usual acceptance.
 
 \subsection lower_priority_after_reti Lower-priority request after RETI
 
@@ -92,6 +112,17 @@ high-priority source. If that handler acknowledges its own request and
 the low-priority request remains pending, the VMU completes one more
 foreground instruction after the next `RETI` before servicing the
 low-priority source.
+
+\subsection base_timer_requests Base timer request eligibility
+
+BT0 and BT1 each request the shared base timer vector while their own
+`BTCR` flag and local enable are both set. Software can set either flag
+with a bit or byte write, even while the counter is stopped. A local
+enable can make an existing flag eligible without another overflow.
+Clearing a flag or disabling its source suppresses delivery while the
+request is still pending. After a handler acknowledges one source,
+the other source can request a second entry if its flag and local
+enable remain set.
 
 */
 

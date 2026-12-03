@@ -117,11 +117,16 @@ static EVMU_RESULT EvmuCpu_decode_(EvmuCpu* pSelf, const EvmuInstruction* pEncod
 
 static unsigned EvmuCpu_serviceInterrupt_(EvmuDevice* pDevice,
                                           EvmuIrqSelection selection) {
-    if(!EvmuPic__serviceIrq(pDevice->pPic, selection))
-        return 0;
-
-    const unsigned entryCycles = 2;
-    EvmuTimers__advance(pDevice->pTimers, entryCycles);
+    unsigned entryCycles = 0;
+    while(EvmuPic__serviceIrq(pDevice->pPic, selection)) {
+        // The return frame is already stacked. Sample a higher-priority
+        // request before the last entry cycle and before executing a vector
+        // instruction, just as at an ordinary instruction boundary.
+        EvmuTimers__advance(pDevice->pTimers, 1);
+        selection = EvmuPic__selectIrq(pDevice->pPic);
+        EvmuTimers__advance(pDevice->pTimers, 1);
+        entryCycles += 2;
+    }
     return entryCycles;
 }
 
@@ -144,11 +149,23 @@ static EVMU_RESULT EvmuCpu_runNext_(EvmuCpu* pSelf) {
     EvmuPic* pPic = pDevice->pPic;
     EvmuIrqSelection selection = { EVMU_IRQ_COUNT, EVMU_IRQ_PRIORITY_NONE };
     if(pSelf_->timedStep) {
+        // A base timer edge later in this instruction does not change
+        // the BTCR value sampled by a load or bit test.
+        const EvmuDecodedInstruction* pInstr = &pSelf_->curInstr.decoded;
+        const GblBool bitBranch = pInstr->opcode == EVMU_OPCODE_BP || pInstr->opcode == EVMU_OPCODE_BN;
+        if(pInstr->operands.direct == EVMU_ADDRESS_SFR_BTCR &&
+           (pInstr->opcode == EVMU_OPCODE_LD || bitBranch))
+            pSelf_->btcrAtInstructionStart = EvmuRam_readData(pRam, EVMU_ADDRESS_SFR_BTCR);
+
         // Sample before the final cycle. An instruction can change the
         // flags in that cycle after the controller selected a request.
         pSelf_->stepCycles = pSelf_->curInstr.pFormat->cc;
         if(pSelf_->stepCycles > 1)
             EvmuTimers__advance(pDevice->pTimers, pSelf_->stepCycles - 1);
+        // T0CNT and T1L bit tests see the state before the final branch cycle.
+        if(bitBranch && (pInstr->operands.direct == EVMU_ADDRESS_SFR_T0CNT ||
+                         pInstr->operands.direct == EVMU_ADDRESS_SFR_T1L))
+            pSelf_->timerBeforeFinalCycle = EvmuRam_readData(pRam, pInstr->operands.direct);
         selection = EvmuPic__selectIrq(pPic);
         EvmuTimers__advance(pDevice->pTimers, 1);
     }
@@ -187,6 +204,10 @@ static  EVMU_RESULT EvmuCpu_execute_(EvmuCpu* pSelf, const EvmuDecodedInstructio
 #define INDIRECT()              EvmuRam_indirectAddress(pRam, OP(indirect))
 #define VIEW(ADDR)              EvmuRam_viewData(pRam, ADDR)
 #define READ(ADDR)              EvmuRam_readData(pRam, ADDR)
+#define READ_TIMED_BTCR(ADDR)   ((pSelf_->timedStep && (ADDR) == SFR(BTCR))? \
+                                 pSelf_->btcrAtInstructionStart : READ(ADDR))
+#define READ_TIMED_BIT(ADDR)    ((pSelf_->timedStep && ((ADDR) == SFR(T0CNT) || (ADDR) == SFR(T1L)))? \
+                                 pSelf_->timerBeforeFinalCycle : READ_TIMED_BTCR(ADDR))
 #define READ_LATCH(ADDR)        EvmuRam_readDataLatch(pRam, ADDR)
 #define WRITE(ADDR, VAL)        EvmuRam_writeData(pRam, ADDR, VAL)
 #define READ_EXT(ADDR)          EvmuRam_readProgram(pRam, ADDR)
@@ -271,7 +292,7 @@ static  EVMU_RESULT EvmuCpu_execute_(EvmuCpu* pSelf, const EvmuDecodedInstructio
         PC += OP(relative8);
         break;
     case EVMU_OPCODE_LD:
-        WRITE(SFR(ACC), READ(OP(direct)));
+        WRITE(SFR(ACC), READ_TIMED_BTCR(OP(direct)));
         break;
     case EVMU_OPCODE_LD_IND:
         WRITE(SFR(ACC), READ(INDIRECT()));
@@ -438,7 +459,7 @@ static  EVMU_RESULT EvmuCpu_execute_(EvmuCpu* pSelf, const EvmuDecodedInstructio
         break;
     }
     case EVMU_OPCODE_BP:
-        BR(READ(OP(direct)) & (0x1 << OP(bit)), OP(relative8));
+        BR(READ_TIMED_BIT(OP(direct)) & (0x1 << OP(bit)), OP(relative8));
         break;
     case EVMU_OPCODE_POP:
         WRITE(OP(direct), POP());
@@ -464,7 +485,7 @@ static  EVMU_RESULT EvmuCpu_execute_(EvmuCpu* pSelf, const EvmuDecodedInstructio
         OP_ADD(READ(INDIRECT()));
         break;
     case EVMU_OPCODE_BN:
-        BR(!(READ(OP(direct)) & (0x1 << OP(bit))), OP(relative8));
+        BR(!(READ_TIMED_BIT(OP(direct)) & (0x1 << OP(bit))), OP(relative8));
         break;
     case EVMU_OPCODE_BNZ:
         BR(READ(SFR(ACC)), OP(relative8));

@@ -80,9 +80,31 @@ static unsigned baseTimerInt1Rate_(EvmuWord btcr) {
     return 0u;
 }
 
+EvmuWord EvmuTimers__baseTimerControlWrite(EvmuTimers* pSelf,
+                                           EvmuWord previous,
+                                           EvmuWord value,
+                                           GblBool timedStep)
+{
+    const EvmuBaseTimer* pTimer = &EVMU_TIMERS_(pSelf)->baseTimer;
+    const unsigned count = timedStep ? pTimer->counterBeforeLastAdvance : pTimer->counter;
+    const unsigned oldTap = baseTimerInt1Rate_(previous) / 2;
+    const unsigned newTap = baseTimerInt1Rate_(value) / 2;
+
+    // A falling edge can come from switching the selected divider tap.
+    if((count & oldTap) && !(count & newTap))
+        value |= EVMU_SFR_BTCR_INT1_SRC_MASK;
+
+    // The final cycle's overflow flags win over the CPU's write data.
+    if(timedStep)
+        value |= pTimer->flagsThisAdvance;
+
+    return value;
+}
+
 static unsigned baseTimerTicksElapsed_(EvmuTimers* pSelf,
                                        EvmuDevice* pDevice,
-                                       unsigned    cpuCycles)
+                                       unsigned    cpuCycles,
+                                       unsigned    prescalerTicks)
 {
     EvmuTimers_* pSelf_ = EVMU_TIMERS_(pSelf);
     EvmuRam_* pRam = pSelf_->pRam;
@@ -91,17 +113,8 @@ static unsigned baseTimerTicksElapsed_(EvmuTimers* pSelf,
     case EVMU_BASE_TIMER_CLOCK__CYCLE_:
         return consumeStartDelay_(&pSelf_->baseTimer.startDelayCycles, cpuCycles);
     case EVMU_BASE_TIMER_CLOCK__T0_PRESCALER_:
-    {
         pSelf_->baseTimer.startDelayCycles = 0;
-        const uint64_t scaledNumerator =
-            pSelf_->baseTimer.tickRemainder +
-            (uint64_t)cpuCycles;
-        const unsigned elapsed = (unsigned)(scaledNumerator / pSelf_->timer0.tscale);
-
-        pSelf_->baseTimer.tickRemainder = scaledNumerator % pSelf_->timer0.tscale;
-
-        return elapsed;
-    }
+        return prescalerTicks;
     case EVMU_BASE_TIMER_CLOCK__QUARTZ_: {
         pSelf_->baseTimer.startDelayCycles = 0;
         EVMU_OSCILLATOR source = EVMU_OSCILLATOR_QUARTZ;
@@ -202,97 +215,79 @@ static unsigned advanceChainedReloadCounter16_(EvmuTimer* pTimer,
     return highOverflowCount;
 }
 
-static void EvmuTimers_updateBaseTimer_(EvmuTimers* pSelf, unsigned cycles) {
+static void EvmuTimers_updateBaseTimer_(EvmuTimers* pSelf, unsigned cycles, unsigned prescalerTicks) {
     EvmuTimers_* pSelf_  = EVMU_TIMERS_(pSelf);
     EvmuRam_*    pRam    = pSelf_->pRam;
     EvmuDevice*  pDevice = EvmuPeripheral_device(EVMU_PERIPHERAL(pSelf));
-    EvmuWord btcr = EvmuRam_readData(pDevice->pRam, EVMU_ADDRESS_SFR_BTCR);
-    const unsigned elapsed = baseTimerTicksElapsed_(pSelf, pDevice, cycles);
+    EvmuBaseTimer* pTimer = &pSelf_->baseTimer;
+    const EvmuWord btcr = EvmuRam_readData(pDevice->pRam, EVMU_ADDRESS_SFR_BTCR);
+    pTimer->counterBeforeLastAdvance = pTimer->counter;
+    pTimer->flagsThisAdvance = 0;
+    const unsigned elapsed = baseTimerTicksElapsed_(pSelf, pDevice, cycles, prescalerTicks);
 
     if(!(btcr & EVMU_SFR_BTCR_OP_CTRL_MASK))
         return;
 
     if(elapsed) {
-        const unsigned currentCounter = pSelf_->baseTimer.counter;
+        const unsigned currentCounter = pTimer->counter;
         const unsigned nextCounter = currentCounter + elapsed;
         const unsigned int0Rate = baseTimerInt0Rate_(btcr);
         const unsigned int1Rate = baseTimerInt1Rate_(btcr);
 
-        if(int1Rate && (currentCounter / int1Rate) < (nextCounter / int1Rate)) {
-            pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_BTCR)] |= EVMU_SFR_BTCR_INT1_SRC_MASK;
-            if(btcr & EVMU_SFR_BTCR_INT1_REQ_EN_MASK)
-                EvmuPic_raiseIrq(pDevice->pPic, EVMU_IRQ_EXT_INT3_TBASE);
-        }
+        if(int1Rate && (currentCounter / int1Rate) < (nextCounter / int1Rate))
+            pTimer->flagsThisAdvance |= EVMU_SFR_BTCR_INT1_SRC_MASK;
 
-        if((currentCounter / int0Rate) < (nextCounter / int0Rate)) {
-            pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_BTCR)] |= EVMU_SFR_BTCR_INT0_SRC_MASK;
-            if(btcr & EVMU_SFR_BTCR_INT0_REQ_EN_MASK)
-                EvmuPic_raiseIrq(pDevice->pPic, EVMU_IRQ_EXT_INT3_TBASE);
-        }
+        if((currentCounter / int0Rate) < (nextCounter / int0Rate))
+            pTimer->flagsThisAdvance |= EVMU_SFR_BTCR_INT0_SRC_MASK;
 
-        pSelf_->baseTimer.counter = (uint16_t)(nextCounter & EVMU_BASE_TIMER_COUNTER_MASK_);
+        pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_BTCR)] |= pTimer->flagsThisAdvance;
+        pTimer->counter = (uint16_t)(nextCounter & EVMU_BASE_TIMER_COUNTER_MASK_);
     }
 }
 
-static void EvmuTimers_updateTimer0_(EvmuTimers* pSelf, unsigned cycles) {
-    EvmuTimers_* pSelf_  = EVMU_TIMERS_(pSelf);
+static unsigned timer0PrescalerElapsed_(EvmuTimer0* pTimer, unsigned cycles) {
+    const uint64_t phase = pTimer->tbase + (uint64_t)cycles;
+    const unsigned ticks = (unsigned)(phase / pTimer->tscale);
+    pTimer->tbase = (int)(phase % pTimer->tscale);
+    return ticks;
+}
+
+static void EvmuTimers_updateTimer0_(EvmuTimers* pSelf, unsigned ticks) {
+    if(!ticks)
+        return;
+
+    EvmuTimers_* pSelf_ = EVMU_TIMERS_(pSelf);
     EvmuRam_* pRam = pSelf_->pRam;
-    EvmuDevice*  pDevice = EvmuPeripheral_device(EVMU_PERIPHERAL(pSelf));
+    EvmuWord* pControl = &pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T0CNT)];
+    const GblBool lowRunning = (*pControl & EVMU_SFR_T0CNT_P0LRUN_MASK) != 0;
+    const GblBool highRunning = (*pControl & EVMU_SFR_T0CNT_P0HRUN_MASK) != 0;
+    const EvmuWord reloadLow = pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T0LR)];
+    const EvmuWord reloadHigh = pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T0HR)];
+    EvmuTimer0* pTimer = &pSelf_->timer0;
 
-    /* Timer 0 */
-    //T0H overflow or interrupts enabled
-       // if(sfr[0x10] & 0xc0) {
-    if(pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T0CNT)]&(EVMU_SFR_T0CNT_P0HRUN_MASK|EVMU_SFR_T0CNT_P0LRUN_MASK)) {
-        int c0=0;
-        const unsigned gatedCycles =
-            consumeStartDelay_(&pSelf_->timer0.startDelayCycles,
-                               cycles);
+    if(*pControl & EVMU_SFR_T0CNT_P0LONG_MASK) {
+        if(!lowRunning)
+            return;
 
-        //find out how many times greater t0base is than t0scale
-        if((pSelf_->timer0.tbase += (int)gatedCycles) >= pSelf_->timer0.tscale)
-            do c0++;
-            while((pSelf_->timer0.tbase -= pSelf_->timer0.tscale) >= pSelf_->timer0.tscale);
+        if(highRunning) {
+            if(advanceReloadCounter16(&pTimer->base, ticks, reloadLow, reloadHigh))
+                *pControl |= EVMU_SFR_T0CNT_P0HOVF_MASK | EVMU_SFR_T0CNT_T0LOVF_MASK;
+            return;
+        }
 
-    //c0*= 4;
-            //only update if t0base > t0scale
-        if(c0)  {
-            //16-bit counter and both T0L and T0H are in run state
-            if((pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T0CNT)]&(EVMU_SFR_T0CNT_P0LONG_MASK|EVMU_SFR_T0CNT_P0LRUN_MASK|EVMU_SFR_T0CNT_P0HRUN_MASK))
-                    == (EVMU_SFR_T0CNT_P0LONG_MASK|EVMU_SFR_T0CNT_P0LRUN_MASK|EVMU_SFR_T0CNT_P0HRUN_MASK))
-            {
-                if(advanceReloadCounter16(&pSelf_->timer0.base,
-                                           (unsigned)c0,
-                                           pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T0LR)],
-                                           pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T0HR)]))
-                {
-                    //set overflow flags for both T0L and T0H
-                    pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T0CNT)] |= EVMU_SFR_T0CNT_P0HOVF_MASK|EVMU_SFR_T0CNT_T0LOVF_MASK;
-                }
-            } else {
-                //Update T0L as 8-bit
-                if(pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T0CNT)] & EVMU_SFR_T0CNT_P0LRUN_MASK) {
-                    if(advanceReloadCounter8(&pSelf_->timer0.base.tl,
-                                              (unsigned)c0,
-                                              pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T0LR)]))
-                    {
-                        pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T0CNT)] |= EVMU_SFR_T0CNT_T0LOVF_MASK;
-                        if(pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T0CNT)]&EVMU_SFR_T0CNT_T0LIE_MASK)
-                            EvmuPic_raiseIrq(pDevice->pPic, EVMU_IRQ_EXT_INT2_T0L);
-                    }
-                }
-
-                //Update T0H as 8-bit
-                if(pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T0CNT)] & EVMU_SFR_T0CNT_P0HRUN_MASK) {
-                    if(advanceReloadCounter8(&pSelf_->timer0.base.th,
-                                              (unsigned)c0,
-                                              pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T0HR)]))
-                    {
-                        pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T0CNT)] |= EVMU_SFR_T0CNT_P0HOVF_MASK;
-                    }
-                }
-            }
+        // Carry into a stopped high half cannot advance it. The low byte
+        // reloads and sets its flag only if the held high count is FF.
+        if(pTimer->base.th != 0xff) {
+            pTimer->base.tl = (int)(((unsigned)pTimer->base.tl + ticks) & 0xffu);
+            return;
         }
     }
+
+    if(lowRunning && advanceReloadCounter8(&pTimer->base.tl, ticks, reloadLow))
+        *pControl |= EVMU_SFR_T0CNT_T0LOVF_MASK;
+
+    if(highRunning && advanceReloadCounter8(&pTimer->base.th, ticks, reloadHigh))
+        *pControl |= EVMU_SFR_T0CNT_P0HOVF_MASK;
 }
 
 static void EvmuTimers_updateTimer1_(EvmuTimers* pSelf, unsigned cycles) {
@@ -311,8 +306,11 @@ static void EvmuTimers_updateTimer1_(EvmuTimers* pSelf, unsigned cycles) {
     const EvmuWord reloadHigh = pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T1HR)];
     EvmuTimer* pCounter = &pSelf_->timer1.base;
 
-    if(longMode && lowRunning) {
-        // VMD-87 uses T1HRUN to select the clock period in long mode.
+    if(longMode) {
+        // T1LRUN gates both halves. T1HRUN selects the clock rate.
+        if(!lowRunning)
+            return;
+
         const unsigned ticks = highRunning? cycles : cycles * 2u;
         unsigned lowOverflowCount;
         const unsigned highOverflowCount =
@@ -335,8 +333,16 @@ static void EvmuTimers_updateTimer1_(EvmuTimers* pSelf, unsigned cycles) {
 }
 
 void EvmuTimers__advance(EvmuTimers* pSelf, unsigned cycles) {
-    EvmuTimers_updateBaseTimer_(pSelf, cycles);
-    EvmuTimers_updateTimer0_(pSelf, cycles);
+    EvmuTimer0* pTimer0 = &EVMU_TIMERS_(pSelf)->timer0;
+    // The prescaler runs independently of the counter gates. Edges during
+    // the legacy standalone-update startup delay still feed the base timer.
+    const unsigned activeCycles = consumeStartDelay_(&pTimer0->startDelayCycles, cycles);
+    const unsigned earlyTicks = activeCycles != cycles ?
+        timer0PrescalerElapsed_(pTimer0, cycles - activeCycles) : 0;
+    const unsigned ticks = timer0PrescalerElapsed_(pTimer0, activeCycles);
+
+    EvmuTimers_updateBaseTimer_(pSelf, cycles, earlyTicks + ticks);
+    EvmuTimers_updateTimer0_(pSelf, ticks);
     EvmuTimers_updateTimer1_(pSelf, cycles);
 }
 

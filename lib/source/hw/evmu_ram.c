@@ -11,6 +11,7 @@
 #include <gimbal/utils/gimbal_date_time.h>
 
 #define EVMU_RAM__OCR_READBACK_HIGH_MASK_ 0x4c
+#define EVMU_RAM__PCON_READBACK_HIGH_MASK_ 0xfc
 
 static GblBool xramAddressMapped_(const EvmuRam_* pRam, EvmuAddress addr) {
     const EvmuWord bank = pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_XBNK)];
@@ -128,6 +129,10 @@ EVMU_EXPORT EvmuWord EvmuRam_readData(const EvmuRam* pSelf, EvmuAddress addr) {
     case EVMU_ADDRESS_SFR_P7:
         value = 0xf0|(pSelf_->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_P7)]);
         GBL_CTX_DONE();
+    case EVMU_ADDRESS_SFR_PCON:
+        value = EVMU_RAM__PCON_READBACK_HIGH_MASK_ |
+                pSelf_->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_PCON)];
+        GBL_CTX_DONE();
     case EVMU_ADDRESS_SFR_OCR:
         // Hardware reads back 1 for OCR's undocumented H bits (6, 3, and 2).
         value = EVMU_RAM__OCR_READBACK_HIGH_MASK_ |
@@ -163,8 +168,9 @@ EVMU_EXPORT EvmuWord EvmuRam_viewData(const EvmuRam* pSelf, EvmuAddress address)
 }
 
 static GblBool timer1HighRunning_(EvmuWord control) {
-    const EvmuWord longRun = EVMU_SFR_T1CNT_T1LONG_MASK | EVMU_SFR_T1CNT_T1LRUN_MASK;
-    return (control & EVMU_SFR_T1CNT_T1HRUN_MASK) || (control & longRun) == longRun;
+    if(control & EVMU_SFR_T1CNT_T1LONG_MASK)
+        return (control & EVMU_SFR_T1CNT_T1LRUN_MASK) != 0;
+    return (control & EVMU_SFR_T1CNT_T1HRUN_MASK) != 0;
 }
 
 EVMU_EXPORT EVMU_RESULT EvmuRam_writeData(EvmuRam* pSelf, EvmuAddress addr, EvmuWord val) {
@@ -270,7 +276,6 @@ EVMU_EXPORT EVMU_RESULT EvmuRam_writeData(EvmuRam* pSelf, EvmuAddress addr, Evmu
     case EVMU_ADDRESS_SFR_T0PRR:
         pDev_->pTimers->timer0.tscale = 256 - val;
         pDev_->pTimers->timer0.tbase  = 0;
-        pDev_->pTimers->baseTimer.tickRemainder = 0;
         break;
     case EVMU_ADDRESS_SFR_T0CNT:
     {
@@ -354,6 +359,10 @@ EVMU_EXPORT EVMU_RESULT EvmuRam_writeData(EvmuRam* pSelf, EvmuAddress addr, Evmu
 
         if(!isRunning)
             pDev_->pTimers->baseTimer.counter = 0;
+        else if(wasRunning) {
+            const GblBool timedStep = EVMU_CPU_(pDevice->pCpu)->timedStep;
+            val = EvmuTimers__baseTimerControlWrite(pDevice->pTimers, prevVal, val, timedStep);
+        }
 
         break;
     }
@@ -385,9 +394,12 @@ EVMU_EXPORT EVMU_RESULT EvmuRam_writeData(EvmuRam* pSelf, EvmuAddress addr, Evmu
             pDev_->pPic->processThisInstr = GBL_FALSE;
         break;
     case EVMU_ADDRESS_SFR_PCON:
+        if(EVMU_CPU_(pDevice->pCpu)->timedStep)
+            pDev_->pPic->processThisInstr = GBL_FALSE;
         if(((pSelf_->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_PCON)] ^ val) &
             EVMU_SFR_PCON_HOLD_MASK) != 0)
             pDevice->pLcd->screenChanged = GBL_TRUE;
+        break;
      default: break;
     }
 

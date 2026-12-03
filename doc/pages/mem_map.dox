@@ -702,12 +702,16 @@ Used to suspend the CPU and its peripherals to reduce power consumption. These b
 |7|6|5|4|3|2|1   |0   |
 |-|-|-|-|-|-|----|----|
 | | | | | | |HOLD|HALT|
+Bits 7–2 read as 1.
 <p><b>HOLD (bit 1): Suspend CPU and Timers</b><br>
 When set to 1, puts the VMU into a deep sleep, stopping the CPU, all timers, and all oscillators. Only an external interrupt or reset will cause operations to resume. Not in the official documents and will cause the BIOS to no longer maintain the proper time, since the base timer is halted.
 </p>
 
 <p><b>HALT (bit 0): Halt CPU</b><br>
-When set to 1, stops CPU instruction execution while allowing timers and all other peripherals to continue operating normally. Any interrupt will wake the CPU up and resume execution.
+When set to 1, stops CPU instruction execution while timers continue to run.
+An eligible interrupt clears HALT and wakes the CPU. Inside a timer handler,
+a same-priority request remains pending and a higher-priority request can
+wake the CPU and enter its own handler.
 </p>
 
 \subsection ie [0x108] IE: Interrupt Enable Control
@@ -810,6 +814,8 @@ The VMU hardware docs make mention of not disabling the Quartz oscillator, so I'
 \subsection t0cnt [0x110] T0CNT: Timer 0 Control
 <p>Configures and controls the operation of the Timer 0 peripheral.</p>
 
+<p>BP and BN testing a T0CNT bit sample the register before the final instruction cycle. An overflow during that cycle still sets the corresponding flag.</p>
+
 |7     |6     |5     |4     |3     |2    |1     |0    |
 |------|------|------|------|------|-----|------|-----|
 |T0HRUN|T0LRUN|T0LONG|T0LEXT|T0HOVF|T0HIE|T0LOVF|T0LIE|
@@ -818,7 +824,7 @@ The VMU hardware docs make mention of not disabling the Quartz oscillator, so I'
 Setting this flag to 1 starts the T0H counter by supplying the clock to it. Resetting it to 0 stops counting and reloads T0H with T0HR.</p>
 
 <p><b>T0LRUN (bit 6): Timer 0 Low Count Control</b><br>
-Setting this flag to 1 starts the T0L counter by supplying the clock to it. Resetting it to 0 stops counting and reloads T0L with T0LR.</p>
+Setting this flag to 1 starts the T0L counter by supplying the clock to it. Resetting it to 0 stops counting and reloads T0L with T0LR. In internal 16-bit mode, clearing T0LRUN prevents T0H from advancing even if T0HRUN remains set.</p>
 
 <p><b>T0LONG (bit 5): Timer 0 Bit Length Specifier</b><br>
 When set to 1, 16-bit mode is used. When reset to 0, 8-bit mode used.</p>
@@ -833,14 +839,15 @@ This flag is set whenever T0H overflows and otherwise never changes. It must be 
 Enables or disables generation of interrupt requests upon T0H overflow. When set to 1, the T0H interrupt vector (0x0023) is used. When reset to 0, no request is generated.</p>
 
 <p><b>T0LOVF (bit 1): Timer 0 Low Overflow Flag</b><br>
-In 8-bit mode, T0L overflow sets this flag. In 16-bit reload timer mode with both halves running, a low-byte carry advances T0H and leaves both overflow flags unchanged. A full 16-bit wrap reloads both bytes and sets T0LOVF and T0HOVF. The interrupt handler or application clears the flags.</p>
+In 8-bit mode, T0L overflow sets this flag. In 16-bit reload timer mode with both halves running, a low-byte carry advances T0H and leaves both overflow flags unchanged. A full 16-bit wrap reloads both bytes and sets T0LOVF and T0HOVF. With only T0LRUN set, T0H stays stopped. T0L wraps to zero without setting T0LOVF when T0H is below `FF`. If T0H is `FF`, the low wrap reloads T0L and sets T0LOVF without setting T0HOVF. The interrupt handler or application clears the flags.</p>
 
 <p><b>T0LIE (bit 0): Timer 0 Low Interrupt Enable</b><br>
-In 8-bit mode, enables interrupt requests at vector 0x0013 on T0L overflow.
-The 16-bit reload timer uses T0HIE and vector 0x0023.</p>
+Enables interrupt requests at vector 0x0013 while T0LOVF is set, regardless of
+timer mode or whether the counter is running. A full 16-bit wrap can also
+request the T0H vector at 0x0023 when T0HIE is set.</p>
 
 \subsection t0prr [0x111] T0PRR: Timer 0 Prescaler Reload
-<p>Stores the reload value for the Timer 0 prescaler register (TPR).</p>
+<p>Stores the reload value for the Timer 0 prescaler register (TPR). A write restarts the divider phase even when the reload value stays the same. The prescaler continues to clock with both Timer 0 halves stopped and also feeds the base timer when selected by ISL.</p>
 
 \subsection t0l [0x112] T0L: Timer 0 Low Byte
 <p>Read-only register storing the current value of either the first independently operating 8-bit counter/timer of Timer 0, or the low byte of the combined 16-bit counter/timer of Timer 0, depending on the current <a href="#t0cnt">T0CNT</a> configuration</p>
@@ -864,7 +871,7 @@ The 16-bit reload timer uses T0HIE and vector 0x0023.</p>
 |T1HRUN|T1LRUN|T1LONG|ELDT1C|T1HOVF|T1HIE|T1LOVF|T1LIE|
 
 <p><b>T1HRUN (bit 7): Timer 1 High Count Control</b><br>
-When in 8-bit mode, setting this flag to 1 starts the T1H counter by supplying the clock to it. Resetting it to 0 stops counting and reloads T1H with T1HR. When in 16-bit mode, clearing (0) this bit will cause the timer to be clocked at twice the clock rate.</p>
+When in 8-bit mode, setting this flag to 1 starts the T1H counter by supplying the clock to it. Resetting it to 0 stops counting and reloads T1H with T1HR. In 16-bit mode, this bit selects the counting rate while T1LRUN is set. A value of 1 selects one count per machine cycle and 0 selects two. Clearing T1LRUN stops both halves at either rate.</p>
 
 <p><b>T1LRUN (bit 6): Timer 1 Low Count Control</b><br>
 When in 8-bit mode, setting this flag to 1 starts the T1L counter by supplying the clock to it. Resetting it to 0 stops counting and reloads T1L with T1LR. When in 16-bit mode, clearing (0) this bit disables both timer halves and causes both counters to reload from their respective T1xR registers.</p>
@@ -925,6 +932,8 @@ Enables or disables generation of interrupt requests upon T1L overflow. When set
 
 \subsection t1l [0x11B] T1L/T1LR: Timer 1 Low Byte (Value or Reload)
 <p>Depending on whether this register is written to or read from, it is either accessing T1L or T1LR. When reading, it is accessing T1L, the current value of the Timer 1 Counter/Timer's low byte. When writing, it is accessing T1LR, the reload value which is copied to T1L when an overflow occurs.</p>
+
+<p>BP and BN testing a T1L bit sample the count before the final instruction cycle.</p>
 
 \subsection t1hc [0x11C] T1HC: Timer 1 High Compare Data
 <p>Data which gets fed to a comparator and compared with the value of T1H, for generating the resulting PWM signal. When the data is less than or equal to the value of T1H, the resulting signal has a LOW output, and when it's greater than, it has a HIGH output.
@@ -1524,8 +1533,17 @@ Controls the cycle for Base Timer Interrupt 1 source generation.</p>
 
 fBST: Input clock frequency
 
+<p>Changing the live BT1 period preserves the running count. A change that switches from a high divider tap to a low one sets BT1. The tap levels for a CPU write use the count before the write cycle completes.</p>
+
 <p><b>BTCR3 (bit 3): Base Timer Interrupt 1 Source Flag</b><br>
 This flag gets set any time the Base Timer Interrupt 1 source is generated at the cycle set with BTCR7 and BTCR5-4. When no interrupt is generated, the flag doesn't change.</p>
+
+<p>A direct LD from BTCR and BP or BN testing a BTCR bit use the value at the start of the instruction. A timer edge during the instruction can set the flag before the result of that read is used.</p>
+
+<p>While the base timer keeps running, a new BT0 or BT1 event on the write
+cycle leaves its source flag set even if the CPU writes zero to that bit.
+This applies to byte stores and bit clears, with the interrupt gates open
+or closed. A later write can clear the latched flag.</p>
 
 \note
 It's up to the user to reset the flag within the appropriate ISR.
