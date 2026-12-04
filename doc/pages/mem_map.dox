@@ -815,6 +815,9 @@ When set to 1 (default), the CF oscillator ceases operation. When reset to 0 (as
 \warning
 It has been proven that the CF oscillator, which is usually used when the VMU is docked in the controller, can be enabled while running in standalone GAME mode. However, this drains the batteries quickly. Look into buying an AA battery supply adapter, USB power cable mod, or rechargeable LIR2032s if this is an issue and you wish to use this clock source.
 
+\note
+The VMU hardware docs make mention of not disabling the Quartz oscillator, so I'm assuming perhaps OCR2 is the control flag for it?
+
 \section sfrs_timer0 Timer 0
 
 \subsection t0cnt [0x110] T0CNT: Timer 0 Control
