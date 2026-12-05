@@ -390,7 +390,9 @@ static  EVMU_RESULT EvmuCpu_execute_(EvmuCpu* pSelf, const EvmuDecodedInstructio
     case EVMU_OPCODE_BPC: {
         const EvmuAddress addr = OP(direct);
         const GblBool workRam = addr == SFR(VTRBF);
-        const EvmuWord value = workRam ? READ(addr) : READ_LATCH(addr);
+        // Timer 1 exposes the live count for the test and the reload latch for the write.
+        const GblBool timer1Counter = addr == SFR(T1L) || addr == SFR(T1H);
+        const EvmuWord value = (workRam || timer1Counter) ? READ(addr) : READ_LATCH(addr);
         const EvmuWord mask = (1u << OP(bit));
         if(value & mask) {
             // With WRAM auto-increment, the first read moved the cursor.
