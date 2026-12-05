@@ -9,6 +9,7 @@
 #include "../../lib/source/hw/evmu_cpu_.h"
 #include "../../lib/source/hw/evmu_rom_.h"
 #include "../../lib/source/hw/evmu_ram_.h"
+#include "../../lib/source/hw/evmu_timers_.h"
 
 #define EVMU_RAM_TEST_SUITE_(instance)  (GBL_PRIVATE(EvmuRamTestSuite, instance))
 
@@ -458,6 +459,67 @@ GBL_RESULT EvmuRamTestSuite_xramBankChangeInvalid_(GblTestSuite* pSelf, GblConte
     GBL_CTX_END();
 }
 
+static GBL_RESULT EvmuRamTestSuite_bpcTimer1CountReload_(GblTestSuite* pSelf, GblContext* pCtx) {
+    GBL_CTX_BEGIN(pCtx);
+
+    EvmuRamTestSuite_* pSelf_ = EVMU_RAM_TEST_SUITE_(pSelf);
+    EvmuDevice* pDevice = pSelf_->pDevice;
+    EvmuCpu* pCpu = pDevice->pCpu;
+    GBL_CTX_VERIFY_CALL(EvmuIBehavior_reset(EVMU_IBEHAVIOR(pDevice)));
+    const EvmuAddress pc = 0x0200;
+    const int branchOffset = 4;
+    // Reproduce the taken BPC cases with a running count and an
+    // independently seeded reload. Include the opposite bit mismatch.
+    const struct {
+        EvmuAddress counter;
+        EvmuWord control;
+        EvmuWord low;
+        EvmuWord high;
+        EvmuWord bit;
+        EvmuWord initialReload;
+        GblBool taken;
+        unsigned cyclesToOverflow;
+        EvmuWord finalReload;
+    } cases[] = {
+        { EVMU_ADDRESS_SFR_T1L, 0x40, 0xcb, 0x00, 7, 0x2a, GBL_TRUE,  0x35, 0x4b },
+        { EVMU_ADDRESS_SFR_T1H, 0x80, 0x00, 0xca, 7, 0x2a, GBL_TRUE,  0x36, 0x4a },
+        { EVMU_ADDRESS_SFR_T1H, 0xe0, 0xff, 0xff, 0, 0x2a, GBL_TRUE,  0x01, 0xfe },
+        { EVMU_ADDRESS_SFR_T1L, 0x40, 0x64, 0x00, 7, 0xaa, GBL_FALSE, 0x9c, 0xaa },
+    };
+    EvmuRam* pRam = pSelf_->pRam;
+    EvmuTimers* pTimers = pDevice->pTimers;
+
+    EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_IE, 0x00);
+    for(size_t i = 0; i < GBL_COUNT_OF(cases); ++i) {
+        const EvmuAddress counter = cases[i].counter;
+        EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_T1CNT, 0x00);
+        EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_T1LR, cases[i].low);
+        EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_T1HR, cases[i].high);
+        EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_T1CNT, cases[i].control);
+        EvmuRam_writeData(pRam, counter, cases[i].initialReload);
+        const EvmuWord liveCount = EvmuRam_readData(pRam, counter);
+
+        EvmuCpu_setPc(pCpu, pc);
+        GBL_CTX_VERIFY_CALL(EvmuCpu_execute(pCpu,
+                                            &(const EvmuDecodedInstruction) {
+                                                .opcode = EVMU_OPCODE_BPC,
+                                                .operands = {
+                                                    .direct = counter,
+                                                    .bit = cases[i].bit,
+                                                    .relative8 = branchOffset
+                                                }
+                                            }));
+        GBL_TEST_COMPARE(EvmuCpu_pc(pCpu), pc + (cases[i].taken? branchOffset : 0));
+        GBL_TEST_COMPARE(EvmuRam_readData(pRam, counter), liveCount);
+
+        // The public control write starts with one idle cycle.
+        EvmuTimers__advance(pTimers, cases[i].cyclesToOverflow + 1);
+        GBL_TEST_COMPARE(EvmuRam_readData(pRam, counter), cases[i].finalReload);
+    }
+
+    GBL_CTX_END();
+}
+
 GBL_RESULT EvmuRamTestSuite_xramBankChange_(GblTestSuite* pSelf, GblContext* pCtx) {
     GBL_CTX_BEGIN(pCtx);
 
@@ -674,6 +736,7 @@ GBL_EXPORT GblType EvmuRamTestSuite_type(void) {
         { "xramLayout",            EvmuRamTestSuite_xramLayout_            },
         { "timerRegisterGaps",     EvmuRamTestSuite_timerRegisterGaps_     },
         { "rrHardwareWriteReadback", EvmuRamTestSuite_rrHardwareWriteReadback_ },
+        { "bpcTimer1CountReload", EvmuRamTestSuite_bpcTimer1CountReload_ },
         { NULL,                    NULL                                       },
     };
 

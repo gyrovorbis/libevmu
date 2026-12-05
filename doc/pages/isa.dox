@@ -439,6 +439,12 @@ branch clears only that bit in the following byte. With INCE clear,
 a taken branch clears the bit in the byte it tested and the address
 stays the same on either path.
 
+For \ref t1l "T1L" or \ref t1h "T1H", BPC tests the live count byte. A
+taken branch writes the sampled byte with the tested bit cleared to
+the matching reload register. This can change other reload bits when
+the live count differs from the previous reload value. A running
+counter uses the new reload value on overflow.
+
 Mnemonic      |Encoding                                                                              |Cycles
 --------------|--------------------------------------------------------------------------------------|------
 BPC d9, b3, r8|010[d8]1[b2][b1][b0] [d7][d6][d5][d4][d3][d2][d1][d0] [r7][r6][r5][r4][r3][r2][r1][r0]|2
