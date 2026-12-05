@@ -189,6 +189,72 @@ GBL_TEST_CASE(timer0LongModeRunGates) {
     GBL_TEST_CASE_END;
 }
 
+GBL_TEST_CASE(timer0QuietExternalClock) {
+    const EvmuWord external = EVMU_SFR_T0CNT_P0LEXT_MASK;
+    const EvmuWord split =
+        EVMU_SFR_T0CNT_P0LRUN_MASK | EVMU_SFR_T0CNT_P0HRUN_MASK;
+    const EvmuWord chained = split | EVMU_SFR_T0CNT_P0LONG_MASK;
+    const EvmuWord bt1 = EVMU_SFR_BTCR_INT1_SRC_MASK;
+    const struct {
+        EvmuWord control;
+        EvmuWord lowReload;
+        EvmuWord highReload;
+        EvmuWord heldLow;
+        EvmuWord firstHigh;
+        EvmuWord secondHigh;
+        EvmuWord resumedHigh;
+        EvmuWord laterLow;
+        EvmuWord laterHigh;
+        EvmuWord laterFlags;
+    } cases[] = {
+        { split,   0x28, 0x62, 0x2c, 0x68, 0x6b, 0x82, 0x31, 0x86, 0 },
+        { chained, 0xf7, 0x52, 0xfb, 0x52, 0x52, 0x52, 0x00, 0x53, 0 },
+        { chained, 0xf7, 0xff, 0xfb, 0xff, 0xff, 0xff, 0xf7, 0xff,
+          EVMU_SFR_T0CNT_T0LOVF_MASK | EVMU_SFR_T0CNT_P0HOVF_MASK },
+    };
+
+    EvmuRam* pRam = pFixture->pRam;
+    EvmuDevice* pDevice = pFixture->pDevice;
+    for(size_t i = 0; i < GBL_COUNT_OF(cases); ++i) {
+        EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_T0CNT, 0);
+        EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_BTCR, 0);
+        EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_ISL, 0xf0);
+        EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_T0PRR, 0xfc);
+        EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_T0LR, cases[i].lowReload);
+        EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_T0HR, cases[i].highReload);
+        EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_BTCR, EVMU_SFR_BTCR_OP_CTRL_MASK);
+        EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_T0CNT, cases[i].control);
+
+        stepTimers_(pDevice, 18);
+        GBL_TEST_COMPARE(EvmuRam_readData(pRam, EVMU_ADDRESS_SFR_T0L), cases[i].heldLow);
+        EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_T0CNT, cases[i].control | external);
+        stepTimers_(pDevice, 8);
+        GBL_TEST_COMPARE(EvmuRam_readData(pRam, EVMU_ADDRESS_SFR_T0L), cases[i].heldLow);
+        GBL_TEST_COMPARE(EvmuRam_readData(pRam, EVMU_ADDRESS_SFR_T0H), cases[i].firstHigh);
+        stepTimers_(pDevice, 12);
+        GBL_TEST_COMPARE(EvmuRam_readData(pRam, EVMU_ADDRESS_SFR_T0L), cases[i].heldLow);
+        GBL_TEST_COMPARE(EvmuRam_readData(pRam, EVMU_ADDRESS_SFR_T0H), cases[i].secondHigh);
+
+        // Reconnect with one cycle left to the 32nd prescaler edge.
+        stepTimers_(pDevice, 89);
+        GBL_TEST_COMPARE(EvmuRam_readData(pRam, EVMU_ADDRESS_SFR_T0CNT), cases[i].control | external);
+        GBL_TEST_COMPARE(EvmuRam_readData(pRam, EVMU_ADDRESS_SFR_BTCR) & bt1, 0);
+        EvmuRam_writeData(pRam, EVMU_ADDRESS_SFR_T0CNT, cases[i].control);
+        stepTimers_(pDevice, 1);
+        GBL_TEST_COMPARE(EvmuRam_readData(pRam, EVMU_ADDRESS_SFR_BTCR) & bt1, bt1);
+        GBL_TEST_COMPARE(EvmuRam_readData(pRam, EVMU_ADDRESS_SFR_T0L), cases[i].heldLow + 1);
+        GBL_TEST_COMPARE(EvmuRam_readData(pRam, EVMU_ADDRESS_SFR_T0H), cases[i].resumedHigh);
+
+        stepTimers_(pDevice, 16);
+        GBL_TEST_COMPARE(EvmuRam_readData(pRam, EVMU_ADDRESS_SFR_T0L), cases[i].laterLow);
+        GBL_TEST_COMPARE(EvmuRam_readData(pRam, EVMU_ADDRESS_SFR_T0H), cases[i].laterHigh);
+        GBL_TEST_COMPARE(EvmuRam_readData(pRam, EVMU_ADDRESS_SFR_T0CNT),
+                         cases[i].control | cases[i].laterFlags);
+    }
+
+    GBL_TEST_CASE_END;
+}
+
 GBL_TEST_CASE(timer0PrescalerRunsWhileStopped) {
     const EvmuWord restartSamples[][6] = {
         { 0x30, 0x30, 0x30, 0x31, 0x31, 0x31 },
@@ -478,6 +544,7 @@ GBL_TEST_REGISTER(timer0LongModeRunGates,
                   timerBitBranchesSampleBeforeFinalCycle,
                   baseTimerSharesTimer0Prescaler,
                   baseTimerReadSamplesAtInstructionStart,
+                  timer0QuietExternalClock,
                   baseTimerLivePeriodWriteDetectsFallingTap,
                   baseTimerEdgeSurvivesConcurrentFlagClear,
                   baseTimerWritesPreserveConcurrentFlags,

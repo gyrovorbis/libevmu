@@ -839,7 +839,13 @@ Setting this flag to 1 starts the T0L counter by supplying the clock to it. Rese
 When set to 1, 16-bit mode is used. When reset to 0, 8-bit mode used.</p>
 
 <p><b>T0LEXT (bit 4): Timer 0 Low Input Clock Select</b><br>
-Specifies the clock supplied to T0L. When set to 1, it is driven by an external input signal (source determined by ISL). When reset to 0, the prescaler output is selected.</p>
+Selects the T0L clock. When set to 1, the external input selected by ISL
+drives T0L. With no input edges, T0L holds its count. In split mode, a
+running T0H continues to count from the prescaler. In long mode, both
+counts hold while the input is quiet. Selecting the prescaler again
+resumes T0L from its held count at the current divider phase. The
+prescaler can continue to feed the base timer while T0L uses external
+clocking.</p>
 
 <p><b>T0HOVF (bit 3): Timer 0 High Overflow Flag</b><br>
 This flag is set whenever T0H overflows and otherwise never changes. It must be reset by the interrupt handler or application.</p>

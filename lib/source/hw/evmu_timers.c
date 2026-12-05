@@ -260,13 +260,14 @@ static void EvmuTimers_updateTimer0_(EvmuTimers* pSelf, unsigned ticks) {
     EvmuRam_* pRam = pSelf_->pRam;
     EvmuWord* pControl = &pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T0CNT)];
     const GblBool lowRunning = (*pControl & EVMU_SFR_T0CNT_P0LRUN_MASK) != 0;
+    const GblBool lowUsesPrescaler = (*pControl & EVMU_SFR_T0CNT_P0LEXT_MASK) == 0;
     const GblBool highRunning = (*pControl & EVMU_SFR_T0CNT_P0HRUN_MASK) != 0;
     const EvmuWord reloadLow = pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T0LR)];
     const EvmuWord reloadHigh = pRam->sfr[EVMU_SFR_OFFSET(EVMU_ADDRESS_SFR_T0HR)];
     EvmuTimer0* pTimer = &pSelf_->timer0;
 
     if(*pControl & EVMU_SFR_T0CNT_P0LONG_MASK) {
-        if(!lowRunning)
+        if(!lowRunning || !lowUsesPrescaler)
             return;
 
         if(highRunning) {
@@ -283,7 +284,7 @@ static void EvmuTimers_updateTimer0_(EvmuTimers* pSelf, unsigned ticks) {
         }
     }
 
-    if(lowRunning && advanceReloadCounter8(&pTimer->base.tl, ticks, reloadLow))
+    if(lowRunning && lowUsesPrescaler && advanceReloadCounter8(&pTimer->base.tl, ticks, reloadLow))
         *pControl |= EVMU_SFR_T0CNT_T0LOVF_MASK;
 
     if(highRunning && advanceReloadCounter8(&pTimer->base.th, ticks, reloadHigh))
