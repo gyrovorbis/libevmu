@@ -861,6 +861,8 @@ request the T0H vector at 0x0023 when T0HIE is set.</p>
 \subsection t0l [0x112] T0L: Timer 0 Low Byte
 <p>Read-only register storing the current value of either the first independently operating 8-bit counter/timer of Timer 0, or the low byte of the combined 16-bit counter/timer of Timer 0, depending on the current <a href="#t0cnt">T0CNT</a> configuration</p>
 
+<p>BP and BN testing a T0L bit sample the count before the final instruction cycle.</p>
+
 \subsection t0lr [0x113] T0LR: Timer 0 Low Reload
 <p>The value used to reload the T0L timer/counter is stored within this register. When using 8-bit mode, its contents are reloaded into T0L upon overflow.</p>
 
@@ -874,6 +876,8 @@ request the T0H vector at 0x0023 when T0HIE is set.</p>
 
 \subsection t1cnt [0x118] T1CNT: Timer 1 Control
 <p>Configures and controls the operation of the Timer 1 peripheral.</p>
+
+<p>BP and BN testing a T1CNT bit sample the register before the final instruction cycle. An overflow during that cycle still sets the corresponding flag.</p>
 
 |7     |6     |5     |4     |3     |2    |1     |0    |
 |------|------|------|------|------|-----|------|-----|
@@ -949,6 +953,8 @@ Enables or disables generation of interrupt requests upon T1L overflow. When set
 
 \subsection t1h [0x11D] T1H/T1HR: Timer 1 High Byte (Value or Reload)
 <p>Depending on whether this register is written to or read from, it is either accessing T1H or T1HR. When reading, it is accessing T1H, the current value of the Timer 1 Counter/Timer's high byte. When writing, it is accessing T1HR, the reload value which is copied to T1H when an overflow occurs.</p>
+
+<p>BP and BN testing a T1H bit sample the count before the final instruction cycle.</p>
 
 \section lcd LCD Screen
 

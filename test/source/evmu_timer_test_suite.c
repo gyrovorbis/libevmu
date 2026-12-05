@@ -420,13 +420,29 @@ GBL_TEST_CASE(baseTimerWritesPreserveConcurrentFlags) {
 GBL_TEST_CASE(timerBitBranchesSampleBeforeFinalCycle) {
     const struct {
         EvmuAddress control;
-        EvmuAddress reload;
+        EvmuAddress lowReload;
         EvmuAddress observed;
-        EvmuWord seed;
+        EvmuWord run;
+        EvmuWord lowSeed;
+        EvmuWord highSeed;
         unsigned bit;
+        GblBool bitWasSet;
     } timers[] = {
-        { EVMU_ADDRESS_SFR_T0CNT, EVMU_ADDRESS_SFR_T0LR, EVMU_ADDRESS_SFR_T0CNT, 0xfe, 1 },
-        { EVMU_ADDRESS_SFR_T1CNT, EVMU_ADDRESS_SFR_T1LR, EVMU_ADDRESS_SFR_T1L,   0x7e, 7 },
+        { EVMU_ADDRESS_SFR_T0CNT, EVMU_ADDRESS_SFR_T0LR, EVMU_ADDRESS_SFR_T0CNT,
+          0x40, 0xfe, 0,    1, GBL_FALSE },
+        { EVMU_ADDRESS_SFR_T1CNT, EVMU_ADDRESS_SFR_T1LR, EVMU_ADDRESS_SFR_T1L,
+          0x40, 0x7e, 0,    7, GBL_FALSE },
+        // The hardware cuts cover a rising T0L bit, a falling T1H bit
+        // on split-mode reload, and a rising T1H bit on long-mode carry.
+        { EVMU_ADDRESS_SFR_T0CNT, EVMU_ADDRESS_SFR_T0LR, EVMU_ADDRESS_SFR_T0L,
+          0x40, 0x7e, 0,    7, GBL_FALSE },
+        { EVMU_ADDRESS_SFR_T1CNT, EVMU_ADDRESS_SFR_T1LR, EVMU_ADDRESS_SFR_T1H,
+          0x80, 0,    0xfe, 7, GBL_TRUE },
+        { EVMU_ADDRESS_SFR_T1CNT, EVMU_ADDRESS_SFR_T1LR, EVMU_ADDRESS_SFR_T1H,
+          0xe0, 0xfe, 0x52, 0, GBL_FALSE },
+        // The overflow polling controls use T1CNT rather than the count.
+        { EVMU_ADDRESS_SFR_T1CNT, EVMU_ADDRESS_SFR_T1LR, EVMU_ADDRESS_SFR_T1CNT,
+          0x80, 0,    0xfe, 3, GBL_FALSE },
     };
     const struct {
         EvmuWord opcode;
@@ -454,17 +470,23 @@ GBL_TEST_CASE(timerBitBranchesSampleBeforeFinalCycle) {
             GBL_CTX_VERIFY_CALL(EvmuFlash_writeBytes(pFixture->pDevice->pFlash, 0, bytes, &length));
 
             for(unsigned changesOnFirstCycle = 0; changesOnFirstCycle < 2; ++changesOnFirstCycle) {
-                EvmuRam_writeData(pFixture->pRam, timers[timer].control, 0);
+                EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_T0CNT, 0);
+                EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_T1CNT, 0);
                 EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_T0PRR, 0xff);
-                EvmuRam_writeData(pFixture->pRam, timers[timer].reload, timers[timer].seed);
-                EvmuRam_writeData(pFixture->pRam, timers[timer].control, 0x40);
+                EvmuRam_writeData(pFixture->pRam, timers[timer].lowReload, timers[timer].lowSeed);
+                EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_T1HR, timers[timer].highSeed);
+                EvmuRam_writeData(pFixture->pRam, timers[timer].control, timers[timer].run);
+                EvmuRam_writeData(pFixture->pRam, EVMU_ADDRESS_SFR_T1HR, 0);
                 stepTimers_(pFixture->pDevice, 1 + changesOnFirstCycle);
-                GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, observed) & mask, 0);
+
+                const GblBool bitWasSet = timers[timer].bitWasSet;
+                GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, observed) & mask, bitWasSet ? mask : 0);
 
                 EvmuCpu_setPc(pCpu, 0);
                 GBL_CTX_VERIFY_CALL(EvmuIBehavior_update(EVMU_IBEHAVIOR(pCpu), 1));
-                GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, observed) & mask, mask);
-                GBL_TEST_COMPARE(EvmuCpu_pc(pCpu), changesOnFirstCycle ?
+                GBL_TEST_COMPARE(EvmuRam_readData(pFixture->pRam, observed) & mask, bitWasSet ? 0 : mask);
+                const GblBool sampledBit = changesOnFirstCycle ? !bitWasSet : bitWasSet;
+                GBL_TEST_COMPARE(EvmuCpu_pc(pCpu), sampledBit ?
                                  branches[branch].nextWhenSet : branches[branch].nextWhenClear);
             }
         }
