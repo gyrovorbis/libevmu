@@ -3124,7 +3124,7 @@ GBL_TEST_CASE(clockHoldStopsCpuAndTimers) {
     EvmuLcd_setPixel(pLcd, 0, 0, GBL_TRUE);
     EvmuLcd_setPixel(pLcd, 1, 0, GBL_FALSE);
     EvmuIBehavior_update(EVMU_IBEHAVIOR(pLcd),
-                         EvmuLcd_refreshRateTicks(pLcd) * EVMU_LCD_SCREEN_REFRESH_DIVISOR);
+                         EvmuLcd_refreshRateTicks(pLcd) * EVMU_LCD_SCREEN_REFRESH_DIVISOR * 1000);
     GBL_TEST_VERIFY(EvmuLcd_decoratedPixel(pLcd, 0, 0) !=
                     EvmuLcd_decoratedPixel(pLcd, 1, 0));
 
@@ -3422,7 +3422,7 @@ GBL_TEST_CASE(lcdBlankWhenDisabled) {
     EvmuLcd_setPixel(pLcd, 1, 0, GBL_FALSE);
 
     EvmuIBehavior_update(EVMU_IBEHAVIOR(pLcd),
-                         EvmuLcd_refreshRateTicks(pLcd) * EVMU_LCD_SCREEN_REFRESH_DIVISOR);
+                         EvmuLcd_refreshRateTicks(pLcd) * EVMU_LCD_SCREEN_REFRESH_DIVISOR * 1000);
 
     GBL_TEST_COMPARE(EvmuLcd_pixel(pLcd, 0, 0), GBL_TRUE);
     GBL_TEST_COMPARE(EvmuLcd_pixel(pLcd, 1, 0), GBL_FALSE);

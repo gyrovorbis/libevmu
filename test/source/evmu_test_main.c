@@ -1,6 +1,7 @@
 #include <gimbal/test/gimbal_test_scenario.h>
 #include "evmu_memory_test_suite.h"
 #include "evmu_cpu_test_suite.h"
+#include "evmu_lcd_test_suite.h"
 #include "evmu_isa_test_suite.h"
 #include "evmu_pic_test_suite.h"
 #include "evmu_timer_test_suite.h"
@@ -21,6 +22,8 @@ int main(int argc, const char* pArgv[]) {
                                  GBL_TEST_SUITE(GBL_OBJECT_NEW(EvmuRamTestSuite)));
     GblTestScenario_enqueueSuite(pScenario,
                                  GBL_TEST_SUITE(GBL_OBJECT_NEW(EvmuCpuTestSuite)));
+    GblTestScenario_enqueueSuite(pScenario,
+                                 GBL_TEST_SUITE(GBL_OBJECT_NEW(EvmuLcdTestSuite)));
     GblTestScenario_enqueueSuite(pScenario,
                                  GBL_TEST_SUITE(GBL_OBJECT_NEW(EvmuIsaTestSuite)));
     GblTestScenario_enqueueSuite(pScenario,

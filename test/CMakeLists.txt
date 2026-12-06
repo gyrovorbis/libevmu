@@ -17,6 +17,8 @@ add_executable(ElysianVmuTests
     source/evmu_test_main.c
     source/evmu_cpu_test_suite.c
     include/evmu_cpu_test_suite.h
+    source/evmu_lcd_test_suite.c
+    include/evmu_lcd_test_suite.h
     source/evmu_memory_test_suite.c
     include/evmu_memory_test_suite.h
     source/evmu_timer_test_suite.c

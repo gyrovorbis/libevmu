@@ -17,7 +17,7 @@
 
 GBL_DECLS_BEGIN
 
-typedef uint64_t EvmuTicks;     //!< Represents a delta time in milliseconds
+typedef uint64_t EvmuTicks;     //!< Represents a delta time in nanoseconds
 typedef uint64_t EvmuCycles;    //!< Represent a delta time in cycles
 typedef uint32_t EvmuAddress;   //!< Represents a generic absolute address
 typedef uint8_t  EvmuWord;      //!< Represents a single 8-bit CPU word

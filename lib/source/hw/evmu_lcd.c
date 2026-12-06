@@ -3,9 +3,20 @@
 #include "hw/evmu_ram_.h"
 #include <evmu/hw/evmu_address_space.h>
 #include <gimbal/meta/signals/gimbal_marshal.h>
+#include <math.h>
 
 #define EVMU_LCD_REFRESH_TICKS_83HZ_     12
 #define EVMU_LCD_REFRESH_TICKS_166HZ_    6
+
+// The LCD schedule historically counts microseconds; EvmuTicks are nanoseconds.
+#define EVMU_LCD_NANOSECONDS_PER_SCHEDULE_TICK_ 1000u
+#define EVMU_LCD_NANOSECONDS_PER_MILLISECOND_   1000000.0
+
+// Optical response fitted to physical run 0383, 2026-12-04-white-vmu-video-01.
+#define EVMU_LCD_DARKEN_RAMP_MS_ 130.0
+#define EVMU_LCD_DARKEN_TAIL_MS_ 46.0
+#define EVMU_LCD_LIGHTEN_RAMP_MS_ 160.0
+#define EVMU_LCD_LIGHTEN_TAIL_MS_ 81.0
 
 // 6 bytes per row (8 bits per byte) = 48 bits per row
 // rows are in groups of 2
@@ -68,14 +79,35 @@ GBL_INLINE void xramBitFromRowCol_(int x, int y, unsigned* bank, int* addr, unsi
     *bit = 7-x%8;
 }
 
-static void updateLcdBuffer_(EvmuLcd* pLcd) {
+static double advancePixel_(double darkness, GblBool on, double elapsedMs) {
+    const double rampMs = on? EVMU_LCD_DARKEN_RAMP_MS_ : EVMU_LCD_LIGHTEN_RAMP_MS_;
+    const double tailMs = on? EVMU_LCD_DARKEN_TAIL_MS_ : EVMU_LCD_LIGHTEN_TAIL_MS_;
+    const double knee = tailMs / rampMs;
+    double distance = on? 1.0 - darkness : darkness;
+
+    if(distance <= 0.0 || elapsedMs <= 0.0) return darkness;
+
+    const double rampTimeMs = fmax(0.0, distance - knee) * rampMs;
+    if(elapsedMs <= rampTimeMs)
+        distance -= elapsedMs / rampMs;
+    else
+        distance = fmin(distance, knee) * exp(-(elapsedMs - rampTimeMs) / tailMs);
+
+    // Values this small cannot affect an 8-bit shade or a subsequent pulse.
+    if(distance < 1.0e-12) distance = 0.0;
+    return on? 1.0 - distance : distance;
+}
+
+static uint8_t pixelShade_(double darkness) {
+    return (uint8_t)(darkness * 255.0);
+}
+
+static void updateLcdBuffer_(EvmuLcd* pLcd, double elapsedMs) {
     EvmuLcd_* pLcd_ = EVMU_LCD_(pLcd);
 
     unsigned char *sfr = pLcd_->pRam->sfr;
     unsigned char (*xram)[0x80] = pLcd_->pRam->xram;
       int y, x, b=0, p=0;
-
-    const int pixelDelta = pLcd->ghostingEnabled? 1 : EVMU_LCD_GHOSTING_FRAMES;
 
     p = sfr[0x22];
     if(p>=0x83)
@@ -86,25 +118,16 @@ static void updateLcdBuffer_(EvmuLcd* pLcd) {
         for(x=0; x<48; ) {
             unsigned value = xram[b][p++];
             for(int i = 7; i >= 0; --i) {
-                int prevVal = pLcd_->pixelBuffer[y][x];
-                if(prevVal == -1) {
-                    pLcd_->pixelBuffer[y][x] = 0;
-                    pLcd->screenChanged = GBL_TRUE;
-                }
+                const GblBool on = ((value>>(unsigned)i)&0x1) != 0;
+                const double previous = pLcd_->pixelBuffer[y][x];
+                const double next = pLcd->ghostingEnabled?
+                    advancePixel_(previous, on, elapsedMs) : (on? 1.0 : 0.0);
+                pLcd_->pixelBuffer[y][x] = next;
 
-                if((value>>(unsigned)i)&0x1) {
-                    pLcd_->pixelBuffer[y][x] += pixelDelta;
-                    if(pLcd_->pixelBuffer[y][x] > EVMU_LCD_GHOSTING_FRAMES)
-                        pLcd_->pixelBuffer[y][x] = EVMU_LCD_GHOSTING_FRAMES;
-
-
-                } else {
-                    pLcd_->pixelBuffer[y][x] -= pixelDelta;
-                    if(pLcd_->pixelBuffer[y][x] < 0)
-                        pLcd_->pixelBuffer[y][x] = 0;
-                }
-
-                if(pLcd_->pixelBuffer[y][x] != prevVal)
+                // Neighbor filtering can change a displayed shade even when
+                // this pixel's own 8-bit shade has not changed yet.
+                if((pLcd->filterEnabled && next != previous) ||
+                   pixelShade_(next) != pixelShade_(previous))
                     pLcd->screenChanged = GBL_TRUE;
 
                 x++;
@@ -174,12 +197,12 @@ EVMU_EXPORT GblBool EvmuLcd_pixel(const EvmuLcd* pSelf, size_t x, size_t y) {
 
 }
 
-static float samplePixel_(const EvmuLcd* pSelf, size_t x, size_t y) {
+static double samplePixel_(const EvmuLcd* pSelf, size_t x, size_t y) {
     EvmuLcd_* pSelf_ = EVMU_LCD_(pSelf);
-    const uint8_t sample = pSelf_->pixelBuffer[y][x];
+    const double sample = pSelf_->pixelBuffer[y][x];
 
     int samples = 20;
-    float avg = sample*samples;
+    double avg = sample*samples;
 
     // linear filtering
     if(pSelf->filterEnabled) {
@@ -226,7 +249,7 @@ static float samplePixel_(const EvmuLcd* pSelf, size_t x, size_t y) {
         ++samples;
     }
 
-    avg /= (float)samples;
+    avg /= (double)samples;
 
     return avg;
 
@@ -246,7 +269,7 @@ EVMU_EXPORT uint8_t EvmuLcd_decoratedPixel(const EvmuLcd* pSelf, size_t x, size_
     if(!EvmuLcd_screenEnabled(pSelf))
         return 255;
 
-    const uint8_t white = (samplePixel_(pSelf, x, y)/(float)EVMU_LCD_GHOSTING_FRAMES)*255.0f;
+    const uint8_t white = pixelShade_(samplePixel_(pSelf, x, y));
     return pSelf->invertColors? white : 255 - white;
 }
 
@@ -464,11 +487,12 @@ static GBL_RESULT EvmuLcd_IBehavior_update_(EvmuIBehavior* pSelf, EvmuTicks tick
     if(!EvmuLcd_refreshEnabled(pLcd))
         GBL_CTX_DONE();
 
-    EvmuTicks refreshTicks = EvmuLcd_refreshRateTicks(pLcd) * EVMU_LCD_SCREEN_REFRESH_DIVISOR;
+    const EvmuTicks refreshTicks = EvmuLcd_refreshRateTicks(pLcd) *
+        EVMU_LCD_SCREEN_REFRESH_DIVISOR * EVMU_LCD_NANOSECONDS_PER_SCHEDULE_TICK_;
     GblBool screenChanged = GBL_FALSE;
     while(pLcd_->refreshElapsed >= refreshTicks) {
         pLcd_->refreshElapsed -= refreshTicks;
-        updateLcdBuffer_(pLcd);
+        updateLcdBuffer_(pLcd, (double)refreshTicks / EVMU_LCD_NANOSECONDS_PER_MILLISECOND_);
         if(pLcd->screenChanged) {
             screenChanged = GBL_TRUE;
         }
@@ -488,7 +512,8 @@ static GBL_RESULT EvmuLcd_IBehavior_reset_(EvmuIBehavior* pSelf) {
     EvmuLcd*  pLcd   = EVMU_LCD(pSelf);
     EvmuLcd_* pLcd_  = EVMU_LCD_(pLcd);
 
-    memset(pLcd_->pixelBuffer, -1, sizeof(int)*EVMU_LCD_PIXEL_WIDTH *EVMU_LCD_PIXEL_HEIGHT);
+    memset(pLcd_->pixelBuffer, 0, sizeof(pLcd_->pixelBuffer));
+    pLcd_->refreshElapsed = 0;
     pLcd->screenChanged = GBL_TRUE;
     pLcd_->icons = EVMU_LCD_ICON_GAME;
 
