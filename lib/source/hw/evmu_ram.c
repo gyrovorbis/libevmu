@@ -745,11 +745,47 @@ static EVMU_RESULT EvmuRam_IMemory_writeBytes_(EvmuIMemory* pSelf,
     GBL_CTX_END();
 }
 
+static GBL_RESULT EvmuRam_GblObject_property_(const GblObject* pObject,
+                                               const GblProperty* pProp,
+                                               GblVariant* pValue) {
+    GBL_CTX_BEGIN(NULL);
+
+    if(GblProperty_objectType(pProp) == EVMU_RAM_TYPE &&
+       pProp->id == EvmuRam_Property_Id_dataChanged) {
+        GblVariant_setBool(pValue, EVMU_RAM(pObject)->dataChanged);
+    } else {
+        GBL_VCALL_DEFAULT(EvmuPeripheral, base.pFnProperty, pObject, pProp, pValue);
+    }
+
+    GBL_CTX_END();
+}
+
+static GBL_RESULT EvmuRam_GblObject_setProperty_(GblObject* pObject,
+                                                  const GblProperty* pProp,
+                                                  GblVariant* pValue) {
+    GBL_CTX_BEGIN(NULL);
+
+    if(GblProperty_objectType(pProp) == EVMU_RAM_TYPE &&
+       pProp->id == EvmuRam_Property_Id_dataChanged) {
+        EVMU_RAM(pObject)->dataChanged = GblVariant_toBool(pValue);
+    } else {
+        GBL_VCALL_DEFAULT(EvmuPeripheral, base.pFnSetProperty, pObject, pProp, pValue);
+    }
+
+    GBL_CTX_END();
+}
+
 static GBL_RESULT EvmuRamClass_init_(GblClass* pClass, const void* pData) {
     GBL_UNUSED(pData);
     GBL_CTX_BEGIN(NULL);
 
+    if(!GblProperty_find(GblClass_typeOf(pClass), "dataChanged")) {
+        GBL_CTX_VERIFY_CALL(EvmuRam_registerProperty_(EvmuRam_Property_Id_dataChanged, NULL));
+    }
+
     EVMU_IBEHAVIOR_CLASS(pClass)->pFnReset       = EvmuRam_reset_;
+    GBL_OBJECT_CLASS(pClass)    ->pFnProperty    = EvmuRam_GblObject_property_;
+    GBL_OBJECT_CLASS(pClass)    ->pFnSetProperty = EvmuRam_GblObject_setProperty_;
     GBL_OBJECT_CLASS(pClass)    ->pFnConstructed = EvmuRam_constructed_;
     GBL_BOX_CLASS(pClass)       ->pFnDestructor  = EvmuRam_destructor_;
     EVMU_IMEMORY_CLASS(pClass)  ->pFnRead        = EvmuRam_IMemory_readBytes_;

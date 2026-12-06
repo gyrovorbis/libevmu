@@ -711,6 +711,66 @@ static GBL_RESULT EvmuRamTestSuite_rrHardwareWriteReadback_(GblTestSuite* pSelf,
     GBL_CTX_END();
 }
 
+static GBL_RESULT EvmuRamTestSuite_memoryDirtyProperties_(GblTestSuite* pSelf, GblContext* pCtx) {
+    GBL_UNUSED(pSelf);
+    GBL_CTX_BEGIN(pCtx);
+
+    EvmuDevice* pDevice = EvmuDevice_create();
+    GBL_CTX_VERIFY_POINTER(pDevice);
+    GblBool romChanged = GBL_TRUE;
+    GBL_CTX_VERIFY_CALL(GblObject_property(GBL_OBJECT(pDevice->pRom), "dataChanged", &romChanged));
+    GBL_TEST_COMPARE(romChanged, GBL_FALSE);
+
+    const struct {
+        EvmuIMemory* pMemory;
+        GblBool* pDirty;
+    } cases[] = {
+        { EVMU_IMEMORY(pDevice->pWram),    &pDevice->pWram->dataChanged },
+        { EVMU_IMEMORY(pDevice->pFlash),   &pDevice->pFlash->dataChanged },
+        { EVMU_IMEMORY(pDevice->pFileMgr), &EVMU_FLASH(pDevice->pFileMgr)->dataChanged },
+        { EVMU_IMEMORY(pDevice->pRam),     &pDevice->pRam->dataChanged },
+        { EVMU_IMEMORY(pDevice->pRom),     &EVMU_ROM_(pDevice->pRom)->dataChanged },
+    };
+
+    for(size_t i = 0; i < GBL_COUNT_OF(cases); ++i) {
+        GblBool changed = GBL_TRUE;
+        GblObject* pObject = GBL_OBJECT(cases[i].pMemory);
+        const EvmuWord value = (EvmuWord)(0x70 + i);
+
+        GBL_CTX_VERIFY_CALL(GblObject_setProperty(pObject, "dataChanged", GBL_FALSE));
+        GBL_CTX_VERIFY_CALL(GblObject_property(pObject, "dataChanged", &changed));
+        GBL_TEST_COMPARE(changed, GBL_FALSE);
+        GBL_TEST_COMPARE(*cases[i].pDirty, GBL_FALSE);
+        GBL_CTX_VERIFY_CALL(GblObject_setProperty(pObject, "name", "memoryDirtyProperties"));
+        GBL_TEST_COMPARE(*cases[i].pDirty, GBL_FALSE);
+
+        GBL_CTX_VERIFY_CALL(EvmuIMemory_writeByte(cases[i].pMemory, 0x20, value));
+        GBL_TEST_COMPARE(EvmuIMemory_readByte(cases[i].pMemory, 0x20), value);
+        GBL_CTX_VERIFY_CALL(GblObject_property(pObject, "dataChanged", &changed));
+        GBL_TEST_COMPARE(changed, GBL_TRUE);
+        GBL_TEST_COMPARE(*cases[i].pDirty, GBL_TRUE);
+
+        GBL_CTX_VERIFY_CALL(GblObject_setProperty(pObject, "dataChanged", GBL_FALSE));
+        GBL_CTX_VERIFY_CALL(GblObject_property(pObject, "dataChanged", &changed));
+        GBL_TEST_COMPARE(changed, GBL_FALSE);
+        GBL_TEST_COMPARE(*cases[i].pDirty, GBL_FALSE);
+    }
+
+    EvmuDevice_unref(pDevice);
+    pDevice = EvmuDevice_create();
+    GBL_CTX_VERIFY_POINTER(pDevice);
+    GblBool changed = GBL_FALSE;
+    GBL_CTX_VERIFY_CALL(GblObject_setProperty(GBL_OBJECT(pDevice->pFileMgr), "dataChanged", GBL_FALSE));
+    GBL_CTX_VERIFY_CALL(EvmuIMemory_writeByte(EVMU_IMEMORY(pDevice->pFileMgr), 0x20, 0x85));
+    GBL_CTX_VERIFY_CALL(GblObject_property(GBL_OBJECT(pDevice->pFileMgr), "dataChanged", &changed));
+    GBL_TEST_COMPARE(changed, GBL_TRUE);
+
+    GBL_CTX_END_BLOCK();
+    if(pDevice)
+        EvmuDevice_unref(pDevice);
+    return GBL_CTX_FRAME_NAME->record.result;
+}
+
 GBL_EXPORT GblType EvmuRamTestSuite_type(void) {
     static GblType type = GBL_INVALID_TYPE;
 
@@ -737,6 +797,7 @@ GBL_EXPORT GblType EvmuRamTestSuite_type(void) {
         { "timerRegisterGaps",     EvmuRamTestSuite_timerRegisterGaps_     },
         { "rrHardwareWriteReadback", EvmuRamTestSuite_rrHardwareWriteReadback_ },
         { "bpcTimer1CountReload", EvmuRamTestSuite_bpcTimer1CountReload_ },
+        { "memoryDirtyProperties", EvmuRamTestSuite_memoryDirtyProperties_ },
         { NULL,                    NULL                                       },
     };
 
