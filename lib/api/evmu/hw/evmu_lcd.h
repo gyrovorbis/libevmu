@@ -12,7 +12,6 @@
  *  - synchronous event-driven callbacks for back-end drawing
  *
  *  \todo
- *      - Pixel ghosting still needs some work
  *      - update screen when in sleep mode
  *      - access/control XRAM bank
  *
@@ -50,7 +49,7 @@
  *  \brief Constants used to define emulation behavior
  *  @{
  */
-#define EVMU_LCD_GHOSTING_FRAMES        100 //!< Frame duration for pixel ghosting effect
+#define EVMU_LCD_GHOSTING_FRAMES        100 //!< Legacy setting; the renderer now uses elapsed time
 #define EVMU_LCD_SCREEN_REFRESH_DIVISOR 199 //!< Number of physical refreshes to skip before redrawing
 //! @}
 
@@ -152,7 +151,7 @@ EVMU_EXPORT GblBool   EvmuLcd_refreshEnabled   (GBL_CSELF) GBL_NOEXCEPT;
 //! Returns the refresh rate configuration for how frequently the display updates
 EVMU_EXPORT EVMU_LCD_REFRESH_RATE
                       EvmuLcd_refreshRate      (GBL_CSELF) GBL_NOEXCEPT;
-//! Returns the refresh rate / update time of the LCD screen in milliseconds
+//! Returns the base count used by the LCD refresh scheduler
 EVMU_EXPORT EvmuTicks EvmuLcd_refreshRateTicks (GBL_CSELF) GBL_NOEXCEPT;
 //! @}
 

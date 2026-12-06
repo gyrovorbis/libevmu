@@ -207,4 +207,8 @@ target_compile_definitions(libLibElysianVMU
 target_link_libraries(libLibElysianVMU
     libGimbal)
 
+if(UNIX AND NOT APPLE)
+    target_link_libraries(libLibElysianVMU m)
+endif()
+
 
