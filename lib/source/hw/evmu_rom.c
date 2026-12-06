@@ -347,15 +347,21 @@ static EVMU_RESULT EvmuRom_IMemory_write_(EvmuIMemory* pSelf,
 }
 
 static GBL_RESULT EvmuRom_GblObject_setProperty_(GblObject* pObject, const GblProperty* pProp, GblVariant* pValue) {
-    GBL_UNUSED(pObject, pProp, pValue);
     GBL_CTX_BEGIN(NULL);
 
-    switch(pProp->id) {
-    default:
-        GBL_CTX_RECORD_SET(GBL_RESULT_ERROR_INVALID_PROPERTY,
-                           "Attempt to write unknown EvmuRom property: [%s]",
-                           GblProperty_name(pProp));
-        break;
+    if(GblProperty_objectType(pProp) != EVMU_ROM_TYPE) {
+        GBL_VCALL_DEFAULT(EvmuPeripheral, base.pFnSetProperty, pObject, pProp, pValue);
+    } else {
+        switch(pProp->id) {
+        case EvmuRom_Property_Id_dataChanged:
+            EVMU_ROM_(EVMU_ROM(pObject))->dataChanged = GblVariant_toBool(pValue);
+            break;
+        default:
+            GBL_CTX_RECORD_SET(GBL_RESULT_ERROR_INVALID_PROPERTY,
+                               "Attempt to write unknown EvmuRom property: [%s]",
+                               GblProperty_name(pProp));
+            break;
+        }
     }
     GBL_CTX_END();
 }
@@ -364,35 +370,42 @@ static GBL_RESULT EvmuRom_GblObject_setProperty_(GblObject* pObject, const GblPr
 static GBL_RESULT EvmuRom_GblObject_property_(const GblObject* pObject, const GblProperty* pProp, GblVariant* pValue) {
     GBL_CTX_BEGIN(NULL);
 
-    EvmuRom* pSelf = EVMU_ROM(pObject);
+    if(GblProperty_objectType(pProp) != EVMU_ROM_TYPE) {
+        GBL_VCALL_DEFAULT(EvmuPeripheral, base.pFnProperty, pObject, pProp, pValue);
+    } else {
+        EvmuRom* pSelf = EVMU_ROM(pObject);
 
-    switch(pProp->id) {
-    case EvmuRom_Property_Id_biosActive:
-        GblVariant_setBool(pValue, EvmuRom_biosActive(pSelf));
-        break;
-    case EvmuRom_Property_Id_biosType:
-        GblVariant_setEnum(pValue, GBL_ENUM_TYPE, EvmuRom_biosType(pSelf));
-        break;
-    case EvmuRom_Property_Id_biosMode:
-        GblVariant_setEnum(pValue, GBL_ENUM_TYPE, EvmuRom_biosMode(pSelf));
-        break;
-    case EvmuRom_Property_Id_dateTime: {
-        struct {
-            GblStringBuffer buff;
-            char            stackBytes[GBL_DATE_TIME_ISO8601_STRING_SIZE];
-        } str;
+        switch(pProp->id) {
+        case EvmuRom_Property_Id_dataChanged:
+            GblVariant_setBool(pValue, EVMU_ROM_(pSelf)->dataChanged);
+            break;
+        case EvmuRom_Property_Id_biosActive:
+            GblVariant_setBool(pValue, EvmuRom_biosActive(pSelf));
+            break;
+        case EvmuRom_Property_Id_biosType:
+            GblVariant_setEnum(pValue, GBL_ENUM_TYPE, EvmuRom_biosType(pSelf));
+            break;
+        case EvmuRom_Property_Id_biosMode:
+            GblVariant_setEnum(pValue, GBL_ENUM_TYPE, EvmuRom_biosMode(pSelf));
+            break;
+        case EvmuRom_Property_Id_dateTime: {
+            struct {
+                GblStringBuffer buff;
+                char            stackBytes[GBL_DATE_TIME_ISO8601_STRING_SIZE];
+            } str;
 
-        GblDateTime dt;
+            GblDateTime dt;
 
-        GblStringBuffer_construct(&str.buff, "", 0, sizeof(str));
-        GblVariant_setString(pValue, GblDateTime_toIso8601(EvmuRom_dateTime(pSelf, &dt), &str.buff));
-        break;
-    }
-    default:
-        GBL_CTX_RECORD_SET(GBL_RESULT_ERROR_INVALID_PROPERTY,
-                           "Attempt to read unknown EvmuRom property: [%s]",
-                           GblProperty_name(pProp));
-        break;
+            GblStringBuffer_construct(&str.buff, "", 0, sizeof(str));
+            GblVariant_setString(pValue, GblDateTime_toIso8601(EvmuRom_dateTime(pSelf, &dt), &str.buff));
+            break;
+        }
+        default:
+            GBL_CTX_RECORD_SET(GBL_RESULT_ERROR_INVALID_PROPERTY,
+                               "Attempt to read unknown EvmuRom property: [%s]",
+                               GblProperty_name(pProp));
+            break;
+        }
     }
 
     GBL_CTX_END();
@@ -408,6 +421,7 @@ static GBL_RESULT EvmuRom_GblObject_constructed_(GblObject* pSelf) {
     EvmuRom_* pRom_  = EVMU_ROM_(pRom);
     pRom_->eBiosType = EVMU_BIOS_TYPE_EMULATED;
     pRom_->bSetupSkipEnabled = GBL_FALSE;
+    pRom_->dataChanged = GBL_FALSE;
 
     GBL_CTX_END();
 }
@@ -439,6 +453,10 @@ static GBL_RESULT EvmuRom_init_(GblInstance* pInstance) {
 static GBL_RESULT EvmuRomClass_init_(GblClass* pClass, const void* pUd) {
     GBL_UNUSED(pUd);
     GBL_CTX_BEGIN(NULL);
+
+    if(!GblProperty_find(GblClass_typeOf(pClass), "dataChanged")) {
+        GBL_CTX_VERIFY_CALL(EvmuRom_registerProperty_(EvmuRom_Property_Id_dataChanged, NULL));
+    }
 
     GBL_BOX_CLASS(pClass)       ->pFnDestructor  = EvmuRom_GblBox_destructor_;
     EVMU_IMEMORY_CLASS(pClass)  ->pFnRead        = EvmuRom_IMemory_read_;

@@ -17,6 +17,7 @@ typedef struct EvmuRom_ {
     GblByteArray*  pStorage;
     EVMU_BIOS_TYPE eBiosType;
     GblBool        bSetupSkipEnabled;
+    GblBool        dataChanged;
 } EvmuRom_;
 
 GBL_DECLS_END

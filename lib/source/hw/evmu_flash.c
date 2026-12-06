@@ -162,10 +162,46 @@ static GBL_RESULT EvmuFlash_init_(GblInstance* pInstance) {
     GBL_CTX_END();
 }
 
+static GBL_RESULT EvmuFlash_GblObject_property_(const GblObject* pObject,
+                                                 const GblProperty* pProp,
+                                                 GblVariant* pValue) {
+    GBL_CTX_BEGIN(NULL);
+
+    if(GblProperty_objectType(pProp) == EVMU_FLASH_TYPE &&
+       pProp->id == EvmuFlash_Property_Id_dataChanged) {
+        GblVariant_setBool(pValue, EVMU_FLASH(pObject)->dataChanged);
+    } else {
+        GBL_VCALL_DEFAULT(EvmuPeripheral, base.pFnProperty, pObject, pProp, pValue);
+    }
+
+    GBL_CTX_END();
+}
+
+static GBL_RESULT EvmuFlash_GblObject_setProperty_(GblObject* pObject,
+                                                    const GblProperty* pProp,
+                                                    GblVariant* pValue) {
+    GBL_CTX_BEGIN(NULL);
+
+    if(GblProperty_objectType(pProp) == EVMU_FLASH_TYPE &&
+       pProp->id == EvmuFlash_Property_Id_dataChanged) {
+        EVMU_FLASH(pObject)->dataChanged = GblVariant_toBool(pValue);
+    } else {
+        GBL_VCALL_DEFAULT(EvmuPeripheral, base.pFnSetProperty, pObject, pProp, pValue);
+    }
+
+    GBL_CTX_END();
+}
+
 static GBL_RESULT EvmuFlashClass_init_(GblClass* pClass, const void* pUd) {
     GBL_CTX_BEGIN(NULL);
 
+    if(!GblProperty_find(GblClass_typeOf(pClass), "dataChanged")) {
+        GBL_CTX_VERIFY_CALL(EvmuFlash_registerProperty_(EvmuFlash_Property_Id_dataChanged, NULL));
+    }
+
     GBL_BOX_CLASS(pClass)     ->pFnDestructor = EvmuFlash_GblBox_destructor_;
+    GBL_OBJECT_CLASS(pClass)  ->pFnProperty   = EvmuFlash_GblObject_property_;
+    GBL_OBJECT_CLASS(pClass)  ->pFnSetProperty = EvmuFlash_GblObject_setProperty_;
     EVMU_IMEMORY_CLASS(pClass)->pFnRead       = EvmuFlash_IMemory_readBytes_;
     EVMU_IMEMORY_CLASS(pClass)->pFnWrite      = EvmuFlash_IMemory_writeBytes_;
     EVMU_IMEMORY_CLASS(pClass)->capacity      = EVMU_FLASH_SIZE;
